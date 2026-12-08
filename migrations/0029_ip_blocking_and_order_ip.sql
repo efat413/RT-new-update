@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0029: Order IP Capture & IP Blacklist System
--- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
 --
 -- 1. Adds ip_address column to orders table to store customer IP at checkout.
 -- 2. Creates blocked_ips table to store blacklisted IP addresses.

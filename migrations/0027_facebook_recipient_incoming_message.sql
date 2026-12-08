@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0027: Facebook Recipient Incoming Message & Page Isolation
--- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
 --
 -- Safe additive schema for storing genuine incoming Messenger message timestamps
 -- (last_incoming_message_at) and Facebook Page ID scoping (page_id) to strictly

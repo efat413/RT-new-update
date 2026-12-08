@@ -156,7 +156,7 @@ function runAudit() {
     console.log(`3. Executing sqlite_master query against D1 (${flag})...`);
     try {
       const query = "SELECT type, name, tbl_name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%';";
-      const cmd = `npx wrangler d1 execute rongdhonu-db ${flag} --command="${query}" --json`;
+      const cmd = `npx wrangler d1 execute rondhonutrade ${flag} --command="${query}" --json`;
       const output = execSync(cmd, { stdio: ['pipe', 'pipe', 'ignore'], encoding: 'utf8' });
       const parsed = JSON.parse(output);
       const results = (parsed[0] && parsed[0].results) || [];

@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0007: Rate Limits Table & Schema Cleanup
--- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
 --
 -- Safe & idempotent schema update:
 -- 1. Creates rate_limits table for distributed edge rate limiting

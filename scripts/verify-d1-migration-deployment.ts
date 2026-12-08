@@ -5,7 +5,7 @@
  * 1. Exactly 20 migration files exist in migrations/ (0001 through 0020).
  * 2. Strict sequential numbering without gaps (0001, 0002, ..., 0020).
  * 3. Migration 0020_advance_payment.sql is present and correctly structured.
- * 4. wrangler.json D1 database binding configuration ("database_name": "rongdhonu-db", "migrations_dir": "migrations").
+ * 4. wrangler.json D1 database binding configuration ("database_name": "rondhonutrade", "migrations_dir": "migrations").
  * 5. GitHub Actions deploy workflow order:
  *    - Steps: [Checkout Code] -> [Setup Node] -> [npm ci] -> [npm run build] -> [Apply D1 Migrations] -> [Deploy Worker]
  *    - Strict fail-closed: If migration fails, worker deployment step is NOT executed.
@@ -81,8 +81,8 @@ async function verifyD1MigrationChain() {
   const wranglerConfig = JSON.parse(fs.readFileSync(wranglerPath, 'utf8'));
 
   assert(Array.isArray(wranglerConfig.d1_databases), 'wrangler.json has d1_databases array');
-  const dbConfig = wranglerConfig.d1_databases.find((d: any) => d.database_name === 'rongdhonu-db');
-  assert(!!dbConfig, 'D1 database "rongdhonu-db" is configured in wrangler.json');
+  const dbConfig = wranglerConfig.d1_databases.find((d: any) => d.database_name === 'rondhonutrade');
+  assert(!!dbConfig, 'D1 database "rondhonutrade" is configured in wrangler.json');
   assert(dbConfig.binding === 'DB', 'D1 binding is named "DB"');
   assert(dbConfig.database_id === '3276795d-5593-42c0-8e14-947f3ab1172b', `D1 database_id matches "3276795d-5593-42c0-8e14-947f3ab1172b"`);
   assert(dbConfig.migrations_dir === 'migrations', 'migrations_dir is configured as "migrations"');
@@ -101,7 +101,7 @@ async function verifyD1MigrationChain() {
   assert(migrateStepIndex < deployStepIndex, 'MIGRATION APPLIED FIRST: Migration step runs BEFORE Worker deployment step');
 
   // Verify command
-  assert(workflowContent.includes('npx wrangler d1 migrations apply rongdhonu-db --remote'), 'Migration command is "npx wrangler d1 migrations apply rongdhonu-db --remote"');
+  assert(workflowContent.includes('npx wrangler d1 migrations apply rondhonutrade --remote'), 'Migration command is "npx wrangler d1 migrations apply rondhonutrade --remote"');
   assert(workflowContent.includes('npx wrangler deploy'), 'Deploy command is "npx wrangler deploy"');
 
   // Verify fail-closed behavior: GitHub Actions halts by default when any step returns non-zero exit code

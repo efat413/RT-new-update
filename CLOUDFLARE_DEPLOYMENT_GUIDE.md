@@ -4,7 +4,7 @@ All necessary production files for your website and Cloudflare D1 integration ha
 
 ## 🗄️ Cloudflare Configuration
 - **Worker Name**: `rongdhonutrade` (matches Cloudflare Workers Builds CI)
-- **Database Name**: `rongdhonu-db`
+- **Database Name**: `rondhonutrade`
 - **Database ID**: `3276795d-5593-42c0-8e14-947f3ab1172b`
 - **Binding Name**: `DB` (accessed via `env.DB`)
 
@@ -19,7 +19,7 @@ Run the official Cloudflare D1 migrations command to create all tables (`product
 
 ```bash
 # Apply migrations to the production Cloudflare D1 database:
-npx wrangler d1 migrations apply rongdhonu-db --remote
+npx wrangler d1 migrations apply rondhonutrade --remote
 
 # Or run the npm script:
 npm run d1:migrate
@@ -32,7 +32,7 @@ npm run d1:migrate
 3. In Cloudflare Dashboard: **Workers & Pages > Overview > rongdhonutrade > Settings > Bindings**:
    - Ensure D1 Database binding is bound:
      - Variable name: `DB`
-     - D1 Database: `rongdhonu-db` (`3276795d-5593-42c0-8e14-947f3ab1172b`)
+     - D1 Database: `rondhonutrade` (`3276795d-5593-42c0-8e14-947f3ab1172b`)
 
 #### Option B: Deploy with Wrangler CLI
 ```bash
@@ -40,7 +40,7 @@ npm run d1:migrate
 npx wrangler login
 
 # 2. Apply migrations to production D1 database:
-npx wrangler d1 migrations apply rongdhonu-db --remote
+npx wrangler d1 migrations apply rondhonutrade --remote
 
 # 3. Build & Deploy Worker:
 npm run deploy
@@ -52,7 +52,7 @@ npm run deploy
 If Cloudflare reports `D1 binding 'DB' references database '3276795d-5593-42c0-8e14-947f3ab1172b' which was not found [code: 10181]`:
 1. **Account Isolation**: Cloudflare D1 databases are account-scoped. If you have more than one Cloudflare account (e.g. personal vs company, or multiple email logins), the D1 database `3276795d-5593-42c0-8e14-947f3ab1172b` was created in Account A, but the Worker `rongdhonutrade` / CI Token is deploying to Account B.
 2. **Resolution**:
-   - Run `npx wrangler d1 list` to verify which account ID owns `rongdhonu-db`.
+   - Run `npx wrangler d1 list` to verify which account ID owns `rondhonutrade`.
    - Ensure the CI deployment API token (`CLOUDFLARE_API_TOKEN`) or Workers Builds project is created under that exact same Cloudflare account.
    - Alternatively, add `"account_id": "<YOUR_ACCOUNT_ID>"` in `wrangler.json` to lock the deployment to the correct account.
 
@@ -132,7 +132,7 @@ If you have an existing D1 database where credentials were previously saved in `
 2. **Check Status**: In the Admin Portal &rarr; Couriers tab, or via `GET /api/admin/courier/credentials/status`.
 3. **Execute Safe Cleanup**:
    - Run the automated admin cleanup: `POST /api/admin/courier/cleanup-legacy-credentials`
-   - Or apply migration 0014: `npx wrangler d1 migrations apply rongdhonu-db --remote`
+   - Or apply migration 0014: `npx wrangler d1 migrations apply rondhonutrade --remote`
 4. The cleanup removes `steadfastApiKey` and `steadfastSecretKey` from D1 `settings_json` while preserving all other store branding and preferences.
 
 ---

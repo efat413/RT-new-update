@@ -47,7 +47,7 @@ No production messages or live dispatches have been executed during this audit. 
 - **Personalization & Formatting**: Token interpolation (`{name}`, `{order_number}`, `{phone}`, `{discount_code}`) is performed safely without XSS vulnerability.
 
 ### 4. Queue Persistence & Schema Integrity
-- **Database Target**: Cloudflare D1 database `rongdhonu-db` (`3276795d-5593-42c0-8e14-947f3ab1172b`).
+- **Database Target**: Cloudflare D1 database `rondhonutrade` (`3276795d-5593-42c0-8e14-947f3ab1172b`).
 - **Schema & Migration**:
   - `migrations/0025_facebook_campaign_engine.sql` provisions `fb_campaigns` and `fb_campaign_queue`.
   - Self-healing schema check `ensureFacebookCampaignSchema(db)` in `src/server/db.ts` ensures tables and indexes exist on demand.
@@ -112,7 +112,7 @@ To deploy the Facebook Broadcaster into production on Cloudflare, follow these e
 Run the additive migration to create the `fb_campaigns` and `fb_campaign_queue` tables on your production D1 database:
 
 ```bash
-npx wrangler d1 migrations apply rongdhonu-db --remote
+npx wrangler d1 migrations apply rondhonutrade --remote
 ```
 
 *(Note: The application also includes self-healing schema checks `ensureFacebookCampaignSchema` as a resilient safeguard).*
