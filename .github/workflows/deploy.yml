@@ -84,12 +84,10 @@ jobs:
         run: npm ci --include=optional
 
       - name: Apply Cloudflare D1 Remote Migrations
-        run: npm run d1:migrate
+        run: npx wrangler d1 migrations apply rongdhonu-db --remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
-          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'rondhonutrade' }}
 
   production-deploy:
     name: Deploy Worker & Static Assets to Cloudflare
@@ -113,9 +111,7 @@ jobs:
         run: npm run build
 
       - name: Deploy Worker & Static Assets to Cloudflare
-        run: npm run deploy
+        run: npx wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
-          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'rondhonutrade' }}

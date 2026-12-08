@@ -34,7 +34,7 @@ import { useStore } from '../context/StoreContext';
 import { FormattedDescription } from './FormattedDescription';
 import { ConfirmModal } from './ConfirmModal';
 import { ProductCard } from './ProductCard';
-import { parseColorOption, resolveProductSizePrice, getProductPriceSummary } from '../utils/productVariants';
+import { parseColorOption } from '../utils/productVariants';
 import { getYouTubeThumbnailUrl } from '../utils/youtube';
 import { getResponsiveImageProps, getResponsiveImageUrl } from '../utils/responsiveImage';
 import { formatWhatsAppLink } from '../utils/phone';
@@ -426,17 +426,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ productId 
     ? approvedReviews.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) / approvedReviews.length
     : (typeof product.rating === 'number' ? product.rating : 5.0);
 
-  const effectiveSelectedSize = selectedSize || (product.sizes && product.sizes.length > 0 ? product.sizes[0] : undefined);
-  const activePrice = resolveProductSizePrice(product, effectiveSelectedSize);
-  const priceSummary = getProductPriceSummary(product);
-  const hasPerSizePricing = Boolean(
-    priceSummary.hasVaryingPrices ||
-    (product.sizePrices && Object.keys(product.sizePrices).length > 0)
-  );
-
   const discountPercent =
-    product.originalPrice && product.originalPrice > activePrice
-      ? Math.round(((product.originalPrice - activePrice) / product.originalPrice) * 100)
+    product.originalPrice && product.originalPrice > product.price
+      ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
       : 0;
 
   const hasVideo = Boolean(product.videoUrl && product.videoUrl.trim());
@@ -900,15 +892,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ productId 
               {/* Pricing Section */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 flex items-baseline justify-between gap-4">
                 <div className="space-y-1">
-                  <span className="text-xs text-slate-500 font-medium">
-                    Special Price{effectiveSelectedSize && hasPerSizePricing ? ` (${effectiveSelectedSize})` : ''}
-                  </span>
+                  <span className="text-xs text-slate-500 font-medium">Special Price</span>
                   <div className="flex items-baseline gap-2.5">
                     <span className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900">
-                      ৳ {activePrice.toLocaleString()}
+                      ৳ {product.price.toLocaleString()}
                     </span>
                     <span className="text-xs font-bold text-slate-500">BDT</span>
-                    {product.originalPrice && product.originalPrice > activePrice && (
+                    {product.originalPrice && product.originalPrice > product.price && (
                       <span className="text-sm sm:text-base text-slate-400 line-through">
                         ৳ {product.originalPrice.toLocaleString()}
                       </span>
@@ -987,7 +977,6 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ productId 
                   <div className="flex items-center gap-2 flex-wrap">
                     {product.sizes.map((size, idx) => {
                       const isSelected = selectedSize === size;
-                      const szPrice = resolveProductSizePrice(product, size);
                       return (
                         <button
                           key={idx}
@@ -996,22 +985,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ productId 
                             setSelectedSize(size);
                             setValidationError(null);
                           }}
-                          className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                          className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                             isSelected
                               ? 'border-rose-600 bg-rose-50 text-rose-700 ring-2 ring-rose-200'
                               : 'border-slate-200 bg-white hover:border-slate-300 text-slate-700'
                           }`}
                         >
-                          <span>{size}</span>
-                          {hasPerSizePricing && (
-                            <span
-                              className={`text-[11px] font-mono font-semibold ${
-                                isSelected ? 'text-rose-600' : 'text-slate-500'
-                              }`}
-                            >
-                              ৳{szPrice.toLocaleString()}
-                            </span>
-                          )}
+                          {size}
                         </button>
                       );
                     })}

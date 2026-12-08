@@ -75,19 +75,17 @@ async function verifyD1MigrationChain() {
   }
 
   // 4. Inspect wrangler.json configuration
-  console.log('\n[Test 4] Inspecting wrangler.json D1 variable configuration...');
+  console.log('\n[Test 4] Inspecting wrangler.json D1 configuration...');
   const wranglerPath = path.resolve(process.cwd(), 'wrangler.json');
   assert(fs.existsSync(wranglerPath), 'wrangler.json exists');
-  const wranglerRaw = fs.readFileSync(wranglerPath, 'utf8');
-  const wranglerConfig = JSON.parse(wranglerRaw);
+  const wranglerConfig = JSON.parse(fs.readFileSync(wranglerPath, 'utf8'));
 
-  assert(
-    !Array.isArray(wranglerConfig.d1_databases) ||
-      !wranglerConfig.d1_databases.some((d: any) => typeof d.database_id === 'string' && d.database_id.length > 0),
-    'wrangler.json contains zero hardcoded D1 database_id values'
-  );
-  assert(wranglerConfig.vars?.D1_DATABASE_NAME === 'rondhonutrade', 'D1_DATABASE_NAME variable is configured in wrangler.json');
-  assert(wranglerConfig.vars?.D1_BINDING_NAME === 'DB', 'D1_BINDING_NAME variable is configured in wrangler.json');
+  assert(Array.isArray(wranglerConfig.d1_databases), 'wrangler.json has d1_databases array');
+  const dbConfig = wranglerConfig.d1_databases.find((d: any) => d.database_name === 'rongdhonu-db');
+  assert(!!dbConfig, 'D1 database "rongdhonu-db" is configured in wrangler.json');
+  assert(dbConfig.binding === 'DB', 'D1 binding is named "DB"');
+  assert(dbConfig.database_id === '3276795d-5593-42c0-8e14-947f3ab1172b', `D1 database_id matches "3276795d-5593-42c0-8e14-947f3ab1172b"`);
+  assert(dbConfig.migrations_dir === 'migrations', 'migrations_dir is configured as "migrations"');
 
   // 5. Inspect GitHub Actions deploy pipeline
   console.log('\n[Test 5] Inspecting GitHub Actions deployment workflow (.github/workflows/deploy.yml)...');
@@ -102,10 +100,9 @@ async function verifyD1MigrationChain() {
   assert(deployStepIndex !== -1, 'Worker deployment step "Deploy Worker & Static Assets to Cloudflare" is defined in deploy job');
   assert(migrateStepIndex < deployStepIndex, 'MIGRATION APPLIED FIRST: Migration step runs BEFORE Worker deployment step');
 
-  // Verify commands & secret injection
-  assert(workflowContent.includes('npm run d1:migrate'), 'Migration command uses "npm run d1:migrate"');
-  assert(workflowContent.includes('npm run deploy'), 'Deploy command uses "npm run deploy"');
-  assert(workflowContent.includes('secrets.D1_DATABASE_ID'), 'Workflow injects D1_DATABASE_ID from secrets');
+  // Verify command
+  assert(workflowContent.includes('npx wrangler d1 migrations apply rongdhonu-db --remote'), 'Migration command is "npx wrangler d1 migrations apply rongdhonu-db --remote"');
+  assert(workflowContent.includes('npx wrangler deploy'), 'Deploy command is "npx wrangler deploy"');
 
   // Verify fail-closed behavior: GitHub Actions halts by default when any step returns non-zero exit code
   assert(!workflowContent.includes('continue-on-error: true'), 'Workflow strictly enforces fail-closed: no "continue-on-error: true" on migration step');

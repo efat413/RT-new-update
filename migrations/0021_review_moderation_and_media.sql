@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0021: Review Moderation & Photo Metadata
--- Target Database: rongdhonu-db (Configured via D1_DATABASE_ID Secret/Variable)
+-- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
 --
 -- Adds review moderation fields (pending, approved, rejected),
 -- photo metadata (images_json array of storage keys/URLs),

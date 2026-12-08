@@ -484,22 +484,6 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
                   >
                     • Footer & WhatsApp Support
                   </button>
-                  {isSuperAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSettingsSectionFilter('database');
-                        setIsMobileNavOpen(false);
-                      }}
-                      className={`w-full text-left px-2 py-1 rounded-md transition-colors cursor-pointer ${
-                        settingsSectionFilter === 'database'
-                          ? 'text-emerald-400 font-bold bg-slate-800'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      • Database Variables & Secrets
-                    </button>
-                  )}
                 </div>
               )}
 

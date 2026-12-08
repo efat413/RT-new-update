@@ -21,7 +21,6 @@ export interface Product {
   reviewsCount: number;
   specs?: string[];
   sizes?: string[];
-  sizePrices?: Record<string, number>;
   colors?: string[];
   sku?: string;
   videoUrl?: string;

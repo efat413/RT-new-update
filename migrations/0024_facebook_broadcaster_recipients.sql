@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0024: Facebook Broadcaster Recipients & Consent
--- Target Database: rongdhonu-db (Configured via D1_DATABASE_ID Secret/Variable)
+-- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
 --
 -- Safe additive schema for storing Facebook Page Contacts, Website Customers
 -- with verified Messenger opt-in, PSIDs, consent audits, and interaction timestamps.

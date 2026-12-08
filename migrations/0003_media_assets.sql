@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0003: Media Assets & Hardening
--- Target Database: rongdhonu-db (Configured via D1_DATABASE_ID Secret/Variable)
+-- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
 --
 -- Adds dedicated media_assets table for uploaded logos, favicons,
 -- banners, and QR codes. Storing media in dedicated assets prevents
