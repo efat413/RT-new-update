@@ -8290,7 +8290,7 @@ function localApiDevPlugin(): Plugin {
             fileVars.D1_DATABASE_ID ||
             ''
           ).trim();
-          const databaseName = (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rongdhonu-db').trim();
+          const databaseName = (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rondhonutrade').trim();
           const bindingName = (process.env.D1_BINDING_NAME || fileVars.D1_BINDING_NAME || 'DB').trim();
           const workerName = (process.env.WORKER_NAME || fileVars.WORKER_NAME || 'rongdhonutrade').trim();
           const accountIdPresent = Boolean((process.env.CLOUDFLARE_ACCOUNT_ID || fileVars.CLOUDFLARE_ACCOUNT_ID || '').trim());
@@ -8471,7 +8471,7 @@ function localApiDevPlugin(): Plugin {
                 ? 'Saved to .dev.vars and synced directly to Cloudflare Worker Secrets.'
                 : 'Database variable and secret saved safely to local .dev.vars (gitignored).',
               status: {
-                databaseName: (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rongdhonu-db').trim(),
+                databaseName: (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rondhonutrade').trim(),
                 bindingName: (process.env.D1_BINDING_NAME || fileVars.D1_BINDING_NAME || 'DB').trim(),
                 databaseIdConfigured: Boolean(finalSecretId),
                 maskedDatabaseId: maskDevD1Uuid(finalSecretId),
@@ -8495,7 +8495,7 @@ function localApiDevPlugin(): Plugin {
 
           const fileVars = readDevVarsFileMap();
           const secretDbId = (process.env.D1_DATABASE_ID || fileVars.D1_DATABASE_ID || '').trim();
-          const dbName = (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rongdhonu-db').trim();
+          const dbName = (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rondhonutrade').trim();
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');
           return res.end(JSON.stringify({

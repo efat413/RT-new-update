@@ -369,16 +369,22 @@ describe('Cloudflare D1 Variables & Secrets Configuration Hardening', () => {
   it('contains zero hardcoded database UUID literals in wrangler config or migration SQL files', () => {
     const repoRoot = process.cwd();
     const wranglerJson = fs.readFileSync(path.join(repoRoot, 'wrangler.json'), 'utf8');
+    const wranglerJsonc = fs.readFileSync(path.join(repoRoot, 'wrangler.jsonc'), 'utf8');
     const wranglerToml = fs.readFileSync(path.join(repoRoot, 'wrangler.toml'), 'utf8');
     const schemaSql = fs.readFileSync(path.join(repoRoot, 'schema.sql'), 'utf8');
 
     expect(wranglerJson).not.toContain('3276795d-5593-42c0-8e14-947f3ab1172b');
+    expect(wranglerJsonc).not.toContain('3276795d-5593-42c0-8e14-947f3ab1172b');
     expect(wranglerToml).not.toContain('3276795d-5593-42c0-8e14-947f3ab1172b');
     expect(schemaSql).not.toContain('3276795d-5593-42c0-8e14-947f3ab1172b');
 
     const parsedWrangler = JSON.parse(wranglerJson);
+    const parsedWranglerJsonc = JSON.parse(wranglerJsonc);
     expect(parsedWrangler.d1_databases).toBeUndefined();
-    expect(parsedWrangler.vars.D1_DATABASE_NAME).toBe('rongdhonu-db');
+    expect(parsedWranglerJsonc.d1_databases).toBeUndefined();
+    expect(parsedWrangler.vars.D1_DATABASE_NAME).toBe('rondhonutrade');
+    expect(parsedWranglerJsonc.vars.D1_DATABASE_NAME).toBe('rondhonutrade');
+    expect(wranglerToml).toContain('D1_DATABASE_NAME = "rondhonutrade"');
   });
 
   it('restricts /api/admin/database/config/* strictly to Super Admin and masks secret D1_DATABASE_ID', async () => {
@@ -387,7 +393,7 @@ describe('Cloudflare D1 Variables & Secrets Configuration Hardening', () => {
       DB: db,
       ADMIN_SECRET: TEST_SECRET,
       D1_DATABASE_ID: '11111111-2222-3333-4444-55555555abcd',
-      D1_DATABASE_NAME: 'rongdhonu-db',
+      D1_DATABASE_NAME: 'rondhonutrade',
       D1_BINDING_NAME: 'DB',
     };
 
@@ -467,7 +473,7 @@ describe('Cloudflare D1 Variables & Secrets Configuration Hardening', () => {
         },
         body: JSON.stringify({
           databaseId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeee9999',
-          databaseName: 'rongdhonu-db',
+          databaseName: 'rondhonutrade',
           cloudflareAccountId: '0123456789abcdef0123456789abcdef',
           cloudflareApiToken: 'cf-token-valid',
           workerName: 'rongdhonutrade',

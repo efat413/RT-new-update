@@ -89,7 +89,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
-          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'rongdhonu-db' }}
+          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'rondhonutrade' }}
 
   production-deploy:
     name: Deploy Worker & Static Assets to Cloudflare
@@ -118,4 +118,4 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
-          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'rongdhonu-db' }}
+          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'rondhonutrade' }}

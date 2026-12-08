@@ -9320,7 +9320,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
     }
 
     const secretDbId = (env.D1_DATABASE_ID || env.CLOUDFLARE_D1_DATABASE_ID || '').trim();
-    const databaseName = (env.D1_DATABASE_NAME || 'rongdhonu-db').trim();
+    const databaseName = (env.D1_DATABASE_NAME || 'rondhonutrade').trim();
     const bindingName = (env.D1_BINDING_NAME || 'DB').trim();
     const workerName = (env.WORKER_NAME || 'rongdhonutrade').trim();
 
@@ -9489,7 +9489,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         cloudflareSynced: true,
         message: 'Database variables and secrets pushed directly to Cloudflare Worker.',
         status: {
-          databaseName: databaseName || env.D1_DATABASE_NAME || 'rongdhonu-db',
+          databaseName: databaseName || env.D1_DATABASE_NAME || 'rondhonutrade',
           bindingName: bindingName || env.D1_BINDING_NAME || 'DB',
           databaseIdConfigured: Boolean(databaseId || env.D1_DATABASE_ID),
           maskedDatabaseId: maskD1Uuid(databaseId || env.D1_DATABASE_ID),

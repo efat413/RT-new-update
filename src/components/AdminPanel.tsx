@@ -818,7 +818,7 @@ const AdminPanelContent: React.FC = () => {
   const [dbConfigError, setDbConfigError] = useState<string | null>(null);
   const [dbConfigSuccess, setDbConfigSuccess] = useState<string | null>(null);
   const [dbFormDatabaseId, setDbFormDatabaseId] = useState('');
-  const [dbFormDatabaseName, setDbFormDatabaseName] = useState('rongdhonu-db');
+  const [dbFormDatabaseName, setDbFormDatabaseName] = useState('rondhonutrade');
   const [dbFormBindingName, setDbFormBindingName] = useState('DB');
   const [dbFormAccountId, setDbFormAccountId] = useState('');
   const [dbFormApiToken, setDbFormApiToken] = useState('');
@@ -941,7 +941,7 @@ const AdminPanelContent: React.FC = () => {
       const res = await databaseConfigApi.getStatus();
       if (res.success && res.status) {
         setDbConfigStatus(res.status);
-        setDbFormDatabaseName(res.status.databaseName || 'rongdhonu-db');
+        setDbFormDatabaseName(res.status.databaseName || 'rondhonutrade');
         setDbFormBindingName(res.status.bindingName || 'DB');
         if (res.status.cloudflareSyncConfigured?.workerName) {
           setDbFormWorkerName(res.status.cloudflareSyncConfigured.workerName);
@@ -5957,7 +5957,7 @@ const AdminPanelContent: React.FC = () => {
                       Variable: D1_DATABASE_NAME
                     </span>
                     <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 font-mono">
-                      <span>{dbConfigStatus?.databaseName || 'rongdhonu-db'}</span>
+                      <span>{dbConfigStatus?.databaseName || 'rondhonutrade'}</span>
                     </div>
                   </div>
                 </div>
@@ -6005,7 +6005,7 @@ const AdminPanelContent: React.FC = () => {
                       type="text"
                       value={dbFormDatabaseName}
                       onChange={(e) => setDbFormDatabaseName(e.target.value)}
-                      placeholder="rongdhonu-db"
+                      placeholder="rondhonutrade"
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-600"
                     />
                   </div>

@@ -17,10 +17,10 @@ not_found_handling = "none"
 
 [vars]
 APP_URL = "https://rongdhonutrade.com"
+D1_BINDING_NAME = "DB"
+D1_DATABASE_NAME = "rondhonutrade"
 RESEND_FROM_EMAIL = "support@rongdhonutrade.com"
 SUPER_ADMIN_EMAILS = "cmt413uec@gmail.com"
-D1_BINDING_NAME = "DB"
-D1_DATABASE_NAME = "rongdhonu-db"
 
 [triggers]
 crons = ["*/15 * * * *"]

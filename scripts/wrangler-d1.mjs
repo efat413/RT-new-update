@@ -46,7 +46,7 @@ const dotEnvVars = loadEnvFileVars(path.join(ROOT_DIR, '.env'));
 const databaseId =
   resolveVar('D1_DATABASE_ID', dotEnvVars, devVars) ||
   resolveVar('CLOUDFLARE_D1_DATABASE_ID', dotEnvVars, devVars);
-const databaseName = resolveVar('D1_DATABASE_NAME', dotEnvVars, devVars) || 'rongdhonu-db';
+const databaseName = resolveVar('D1_DATABASE_NAME', dotEnvVars, devVars) || 'rondhonutrade';
 const bindingName = resolveVar('D1_BINDING_NAME', dotEnvVars, devVars) || 'DB';
 
 if (!DB_NAME_REGEX.test(databaseName)) {

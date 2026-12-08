@@ -4,7 +4,7 @@ All necessary production files for your website and Cloudflare D1 integration ha
 
 ## 🗄️ Cloudflare Configuration
 - **Worker Name**: `rongdhonutrade` (matches Cloudflare Workers Builds CI)
-- **Database Name Variable (`D1_DATABASE_NAME`)**: `rongdhonu-db`
+- **Database Name Variable (`D1_DATABASE_NAME`)**: `rondhonutrade`
 - **Database ID Secret (`D1_DATABASE_ID`)**: Configured securely via **Cloudflare Worker Secrets / Variables** or the Admin Portal (**Store Settings → Database Variables & Secrets**), never hardcoded in source files.
 - **Binding Name**: `DB` (accessed via `env.DB`)
 
@@ -32,12 +32,12 @@ D1_DATABASE_ID="<YOUR_D1_DATABASE_UUID>" npm run d1:migrate
 
 ### Step 2: Build & Deploy
 #### Option A: Automated Git CI (Cloudflare Workers Builds / GitHub Actions)
-1. Store `D1_DATABASE_ID` in GitHub/Cloudflare Secrets and `D1_DATABASE_NAME` (`rongdhonu-db`) in Variables.
+1. Store `D1_DATABASE_ID` in GitHub/Cloudflare Secrets and `D1_DATABASE_NAME` (`rondhonutrade`) in Variables.
 2. Commit and push this repository to your connected GitHub/GitLab repository.
 3. In Cloudflare Dashboard: **Workers & Pages > Overview > rongdhonutrade > Settings > Bindings**:
    - Ensure D1 Database binding is bound:
      - Variable name: `DB`
-     - D1 Database: your `rongdhonu-db` instance
+     - D1 Database: your `rondhonutrade` instance
 
 #### Option B: Deploy with Wrangler CLI
 ```bash
@@ -57,7 +57,7 @@ D1_DATABASE_ID="<YOUR_D1_DATABASE_UUID>" npm run deploy
 If Cloudflare reports `D1 binding 'DB' references database '<D1_DATABASE_ID>' which was not found [code: 10181]`:
 1. **Account Isolation**: Cloudflare D1 databases are account-scoped. If you have more than one Cloudflare account (e.g. personal vs company, or multiple email logins), the D1 database referenced by your `D1_DATABASE_ID` secret was created in Account A, but the Worker `rongdhonutrade` / CI Token is deploying to Account B.
 2. **Resolution**:
-   - Run `npx wrangler d1 list` to verify which account ID owns `rongdhonu-db`.
+   - Run `npx wrangler d1 list` to verify which account ID owns `rondhonutrade`.
    - Ensure the CI deployment API token (`CLOUDFLARE_API_TOKEN`) or Workers Builds project is created under that exact same Cloudflare account.
    - Verify `D1_DATABASE_ID` in Cloudflare Secrets / GitHub Secrets matches the database UUID in that account.
 

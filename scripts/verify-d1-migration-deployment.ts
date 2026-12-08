@@ -86,7 +86,7 @@ async function verifyD1MigrationChain() {
       !wranglerConfig.d1_databases.some((d: any) => typeof d.database_id === 'string' && d.database_id.length > 0),
     'wrangler.json contains zero hardcoded D1 database_id values'
   );
-  assert(wranglerConfig.vars?.D1_DATABASE_NAME === 'rongdhonu-db', 'D1_DATABASE_NAME variable is configured in wrangler.json');
+  assert(wranglerConfig.vars?.D1_DATABASE_NAME === 'rondhonutrade', 'D1_DATABASE_NAME variable is configured in wrangler.json');
   assert(wranglerConfig.vars?.D1_BINDING_NAME === 'DB', 'D1_BINDING_NAME variable is configured in wrangler.json');
 
   // 5. Inspect GitHub Actions deploy pipeline
