@@ -50,6 +50,14 @@ export interface Env {
   FB_APP_SECRET?: string;
   FB_PAGE_ID?: string;
   FB_WEBHOOK_VERIFY_TOKEN?: string;
+  // Cloudflare D1 & Deployment Configuration Variables/Secrets
+  D1_DATABASE_ID?: string;
+  D1_DATABASE_NAME?: string;
+  D1_BINDING_NAME?: string;
+  CLOUDFLARE_D1_DATABASE_ID?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  WORKER_NAME?: string;
   [key: string]: any;
 }
 
@@ -139,6 +147,7 @@ export interface ProductRow {
   reviews_count: number;
   specs_json: string | null;
   sizes_json: string | null;
+  size_prices_json?: string | null;
   colors_json: string | null;
   sku: string | null;
   video_url: string | null;

@@ -204,6 +204,7 @@ import {
   BODY_LIMIT_WEBHOOK,
   BODY_LIMIT_MEDIA_UPLOAD,
 } from './bodyLimits';
+import { resolveProductSizePrice } from '../utils/productVariants';
 
 let activeApiRequest: Request | null = null;
 let activeEnv: Env | null = null;
@@ -6982,13 +6983,14 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
           }
 
           // 5. Enrich items with snapshots and authoritative calculations
-          // Build a lookup of existing order items for existing snapshot price comparison
+          // Build a lookup of existing order items keyed by product ID + selected size for snapshot comparison
           const existingItemPriceMap = new Map<string, number>();
           if (Array.isArray(existing.items)) {
             for (const oldIt of existing.items) {
               const oldPid = String(oldIt?.product?.id || (oldIt as any)?.productId || '').trim();
+              const oldSize = String(oldIt?.selectedSize || '').trim();
               if (oldPid && oldIt.sellingPriceSnapshot != null) {
-                existingItemPriceMap.set(oldPid, Number(oldIt.sellingPriceSnapshot));
+                existingItemPriceMap.set(`${oldPid}::${oldSize}`, Number(oldIt.sellingPriceSnapshot));
               }
             }
           }
@@ -7011,11 +7013,11 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
                 ? Math.round(Number(d1Prod.buyingPrice) * 100) / 100
                 : 0;
 
-            // Default selling price derives strictly from persisted product state in D1
-            // (or preserved prior order line snapshot if unchanged).
+            // Default selling price derives strictly from persisted product + size state in D1
+            const resolvedCatalogPrice = resolveProductSizePrice(d1Prod, it.selectedSize);
             const catalogSellingPrice =
-              d1Prod.price != null && Number.isFinite(Number(d1Prod.price)) && Number(d1Prod.price) >= 0
-                ? Math.round(Number(d1Prod.price) * 100) / 100
+              Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0
+                ? Math.round(resolvedCatalogPrice * 100) / 100
                 : 0;
 
             // Check if client explicitly requests a custom selling price
@@ -7043,7 +7045,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
               }
 
               const normalizedClientPrice = Math.round(parsedClientPrice * 100) / 100;
-              const existingPreservedPrice = existingItemPriceMap.get(pid);
+              const sizeKey = String(it.selectedSize || '').trim();
+              const existingPreservedPrice = existingItemPriceMap.get(`${pid}::${sizeKey}`);
 
               // If client supplied price differs from catalog price (and differs from preserved order item price)
               const isDifferentFromCatalog = normalizedClientPrice !== catalogSellingPrice;
@@ -7074,9 +7077,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
               } else {
                 unitSellingPrice = catalogSellingPrice;
               }
-            } else if (existingItemPriceMap.has(pid)) {
+            } else if (existingItemPriceMap.has(`${pid}::${String(it.selectedSize || '').trim()}`)) {
               // Maintain existing snapshot if not provided in updates
-              unitSellingPrice = existingItemPriceMap.get(pid)!;
+              unitSellingPrice = existingItemPriceMap.get(`${pid}::${String(it.selectedSize || '').trim()}`)!;
             }
 
             const itemLineTotal = Math.round(unitSellingPrice * qty * 100) / 100;
@@ -9289,6 +9292,266 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
     return jsonResponse({ success: true, deleted: true });
   }
+
+  // ==========================================
+  // 16. CLOUDFLARE D1 DATABASE VARIABLES & SECRETS (Super Admin Only)
+  // ==========================================
+  const maskD1Uuid = (raw?: string | null): string | null => {
+    const val = typeof raw === 'string' ? raw.trim() : '';
+    if (!val) return null;
+    if (val.length <= 4) return '••••';
+    return `••••••••-••••-••••-••••-••••••••${val.slice(-4)}`;
+  };
+
+  const UUID_V4_LIKE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const CF_DB_NAME_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+  const CF_BINDING_NAME_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/;
+  const CF_ACCOUNT_HEX_REGEX = /^[0-9a-f]{32}$/i;
+  const CF_WORKER_SLUG_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
+
+  if (path === '/api/admin/database/config/status' && method === 'GET') {
+    const { auth, errorResponse } = await requireAuth(request, env);
+    if (errorResponse) return errorResponse;
+    if (auth!.role !== 'super_admin') {
+      return jsonResponse({
+        success: false,
+        error: 'Forbidden: Only Super Administrator can view database variable and secret configuration.',
+      }, 403);
+    }
+
+    const secretDbId = (env.D1_DATABASE_ID || env.CLOUDFLARE_D1_DATABASE_ID || '').trim();
+    const databaseName = (env.D1_DATABASE_NAME || 'rongdhonu-db').trim();
+    const bindingName = (env.D1_BINDING_NAME || 'DB').trim();
+    const workerName = (env.WORKER_NAME || 'rongdhonutrade').trim();
+
+    let bindingHealthy = false;
+    let availableTables: string[] = [];
+    if (env.DB) {
+      try {
+        const tableCheck = await checkTablesExist(env.DB);
+        availableTables = tableCheck.existing || [];
+        bindingHealthy = availableTables.length > 0 && (tableCheck.missing?.length || 0) === 0;
+      } catch {
+        bindingHealthy = false;
+      }
+    }
+
+    return jsonResponse({
+      success: true,
+      bindingConfigured: Boolean(env.DB),
+      bindingHealthy,
+      bindingName,
+      databaseName,
+      databaseIdConfigured: Boolean(secretDbId),
+      maskedDatabaseId: maskD1Uuid(secretDbId),
+      databaseIdSource: env.D1_DATABASE_ID
+        ? 'worker_secret'
+        : env.CLOUDFLARE_D1_DATABASE_ID
+          ? 'worker_variable'
+          : 'unconfigured',
+      cloudflareSyncConfigured: {
+        accountId: Boolean(env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_ACCOUNT_ID.trim()),
+        apiToken: Boolean(env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_API_TOKEN.trim()),
+        workerName,
+      },
+      environment: 'cloudflare_worker',
+      availableTables,
+      wranglerCommands: [
+        'npx wrangler secret put D1_DATABASE_ID',
+        'npx wrangler secret put D1_DATABASE_NAME',
+      ],
+    });
+  }
+
+  if (path === '/api/admin/database/config' && method === 'POST') {
+    const { auth, errorResponse } = await requireAuth(request, env);
+    if (errorResponse) return errorResponse;
+    if (auth!.role !== 'super_admin') {
+      return jsonResponse({
+        success: false,
+        error: 'Forbidden: Only Super Administrator can modify database variables and secrets.',
+      }, 403);
+    }
+
+    const { data: body, errorResponse: jsonErr } = await safeParseJson(request);
+    if (jsonErr) return jsonErr;
+
+    const databaseId = typeof body?.databaseId === 'string' ? body.databaseId.trim() : '';
+    const databaseName = typeof body?.databaseName === 'string' ? body.databaseName.trim() : '';
+    const bindingName = typeof body?.bindingName === 'string' ? body.bindingName.trim() : '';
+    const cfAccountId = (
+      typeof body?.cloudflareAccountId === 'string' && body.cloudflareAccountId.trim()
+        ? body.cloudflareAccountId.trim()
+        : (env.CLOUDFLARE_ACCOUNT_ID || '').trim()
+    );
+    const cfApiToken = (
+      typeof body?.cloudflareApiToken === 'string' && body.cloudflareApiToken.trim()
+        ? body.cloudflareApiToken.trim()
+        : (env.CLOUDFLARE_API_TOKEN || '').trim()
+    );
+    const workerName = (
+      typeof body?.workerName === 'string' && body.workerName.trim()
+        ? body.workerName.trim()
+        : (env.WORKER_NAME || 'rongdhonutrade').trim()
+    );
+
+    if (databaseId && !UUID_V4_LIKE_REGEX.test(databaseId)) {
+      return jsonResponse({
+        success: false,
+        error: 'Invalid D1 Database ID format. Please provide a valid UUID (e.g. xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).',
+      }, 400);
+    }
+    if (databaseName && !CF_DB_NAME_REGEX.test(databaseName)) {
+      return jsonResponse({
+        success: false,
+        error: 'Invalid D1 Database Name. Use only letters, numbers, hyphens, or underscores (max 64 chars).',
+      }, 400);
+    }
+    if (bindingName && !CF_BINDING_NAME_REGEX.test(bindingName)) {
+      return jsonResponse({
+        success: false,
+        error: 'Invalid D1 Binding Name. Use a valid identifier such as DB.',
+      }, 400);
+    }
+
+    const wantCfSync = Boolean(body?.syncToCloudflare || (cfAccountId && cfApiToken));
+    if (wantCfSync) {
+      if (!cfAccountId || !CF_ACCOUNT_HEX_REGEX.test(cfAccountId)) {
+        return jsonResponse({
+          success: false,
+          error: 'Valid 32-character Cloudflare Account ID is required to push Worker Secrets.',
+        }, 400);
+      }
+      if (!cfApiToken || /[\r\n]/.test(cfApiToken)) {
+        return jsonResponse({
+          success: false,
+          error: 'Valid Cloudflare API Token is required to push Worker Secrets.',
+        }, 400);
+      }
+      if (!CF_WORKER_SLUG_REGEX.test(workerName)) {
+        return jsonResponse({
+          success: false,
+          error: 'Invalid Cloudflare Worker name.',
+        }, 400);
+      }
+
+      const entriesToPush: Array<{ name: string; text: string; type: 'secret_text' | 'plain_text' }> = [];
+      if (databaseId) entriesToPush.push({ name: 'D1_DATABASE_ID', text: databaseId, type: 'secret_text' });
+      if (databaseName) entriesToPush.push({ name: 'D1_DATABASE_NAME', text: databaseName, type: 'plain_text' });
+      if (bindingName) entriesToPush.push({ name: 'D1_BINDING_NAME', text: bindingName, type: 'plain_text' });
+
+      if (entriesToPush.length === 0) {
+        return jsonResponse({
+          success: false,
+          error: 'Provide at least a D1 Database ID or Database Name to update.',
+        }, 400);
+      }
+
+      // Hardcoded official Cloudflare Workers Secrets API host to guarantee SSRF immunity
+      const cfEndpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfAccountId)}/workers/scripts/${encodeURIComponent(workerName)}/secrets`;
+
+      for (const entry of entriesToPush) {
+        const cfRes = await fetch(cfEndpoint, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${cfApiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(entry),
+        });
+        const cfJson: any = await cfRes.json().catch(() => ({}));
+        if (!cfRes.ok || cfJson?.success === false) {
+          const cfErrMsg = cfJson?.errors?.[0]?.message || `Cloudflare API returned HTTP ${cfRes.status}`;
+          return jsonResponse({
+            success: false,
+            error: `Cloudflare sync failed for ${entry.name}: ${cfErrMsg}`,
+          }, 502);
+        }
+      }
+
+      if (env.DB) {
+        try {
+          await insertAuditLogInD1(env.DB, {
+            actorId: auth!.dbUser.id,
+            actorEmail: auth!.dbUser.email,
+            actorRole: auth!.role,
+            action: 'DATABASE_CONFIG_SYNC_CLOUDFLARE',
+            targetId: workerName,
+            targetType: 'infrastructure',
+            details: `Synchronized Cloudflare Worker database secrets/variables (${entriesToPush.map((e) => e.name).join(', ')}).`,
+            ipAddress: getClientIp(request),
+          });
+        } catch {}
+      }
+
+      return jsonResponse({
+        success: true,
+        cloudflareSynced: true,
+        message: 'Database variables and secrets pushed directly to Cloudflare Worker.',
+        status: {
+          databaseName: databaseName || env.D1_DATABASE_NAME || 'rongdhonu-db',
+          bindingName: bindingName || env.D1_BINDING_NAME || 'DB',
+          databaseIdConfigured: Boolean(databaseId || env.D1_DATABASE_ID),
+          maskedDatabaseId: maskD1Uuid(databaseId || env.D1_DATABASE_ID),
+        },
+      });
+    }
+
+    return jsonResponse({
+      success: false,
+      error: 'Running inside Cloudflare Worker runtime: to push secrets directly from this panel, expand "Configure Cloudflare Sync" and supply your Cloudflare Account ID & API Token, or run `npx wrangler secret put D1_DATABASE_ID`.',
+      wranglerCommands: [
+        'npx wrangler secret put D1_DATABASE_ID',
+        'npx wrangler secret put D1_DATABASE_NAME',
+      ],
+    }, 400);
+  }
+
+  if (path === '/api/admin/database/config/verify' && method === 'POST') {
+    const { auth, errorResponse } = await requireAuth(request, env);
+    if (errorResponse) return errorResponse;
+    if (auth!.role !== 'super_admin') {
+      return jsonResponse({
+        success: false,
+        error: 'Forbidden: Only Super Administrator can verify database connections.',
+      }, 403);
+    }
+
+    if (!env.DB) {
+      return jsonResponse({
+        success: false,
+        healthy: false,
+        message: 'Cloudflare D1 binding (DB) is not attached to this Worker deployment.',
+      }, 503);
+    }
+
+    const startMs = Date.now();
+    try {
+      const tableCheck = await checkTablesExist(env.DB);
+      const latencyMs = Date.now() - startMs;
+      const missingCount = tableCheck.missing?.length || 0;
+      const existingCount = tableCheck.existing?.length || 0;
+      const healthy = missingCount === 0 && existingCount > 0;
+
+      return jsonResponse({
+        success: true,
+        healthy,
+        latencyMs,
+        tableCount: existingCount,
+        message: healthy
+          ? `Connected to Cloudflare D1 (${existingCount} tables healthy).`
+          : `Connected to D1, but missing required tables: ${tableCheck.missing.join(', ')}.`,
+      });
+    } catch {
+      return jsonResponse({
+        success: false,
+        healthy: false,
+        latencyMs: Date.now() - startMs,
+        message: 'Failed to execute health query against Cloudflare D1 binding.',
+      }, 500);
+    }
+  }
+
     return jsonResponse({ success: false, error: 'Endpoint not found' }, 404);
   } catch (err: any) {
     console.error('[Router Unhandled Exception Logged Safely]:', err);

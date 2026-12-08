@@ -60,6 +60,10 @@ import {
   testMetaConnection,
   syncMetaConversations,
 } from './src/server/facebookMessenger';
+import {
+  sanitizeSizePrices,
+  resolveProductSizePrice,
+} from './src/utils/productVariants';
 
 process.env.ADMIN_SECRET = process.env.ADMIN_SECRET || 'dev-secret-test-shared-999';
 process.env.COURIER_WEBHOOK_SECRET = process.env.COURIER_WEBHOOK_SECRET || 'dev-courier-webhook-secret-999';
@@ -2989,6 +2993,8 @@ function localApiDevPlugin(): Plugin {
                 finalSlug = `${initialSlug}-${slugCounter}`;
               }
 
+              const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+              const sizePrices = sanitizeSizePrices(product.sizePrices ?? product.size_prices, sizes);
               const newProd = {
                 id: product.id || `prod-${Date.now()}`,
                 slug: finalSlug,
@@ -3005,7 +3011,8 @@ function localApiDevPlugin(): Plugin {
                 rating: 5.0,
                 reviewsCount: 0,
                 specs: product.specs || [],
-                sizes: product.sizes || [],
+                sizes,
+                ...(Object.keys(sizePrices).length > 0 ? { sizePrices } : {}),
                 colors: product.colors || [],
                 sku: product.sku || undefined,
                 videoUrl: product.videoUrl || product.youtubeUrl || undefined,
@@ -3216,7 +3223,20 @@ function localApiDevPlugin(): Plugin {
                   });
                 }
 
-                devProducts[idx] = { ...devProducts[idx], ...updates };
+                const nextSizes = updates.sizes !== undefined ? updates.sizes : (devProducts[idx].sizes || []);
+                const rawSizePrices = updates.sizePrices !== undefined
+                  ? updates.sizePrices
+                  : (updates.size_prices !== undefined ? updates.size_prices : devProducts[idx].sizePrices);
+                const sanitizedSizePrices = sanitizeSizePrices(rawSizePrices, nextSizes);
+
+                devProducts[idx] = {
+                  ...devProducts[idx],
+                  ...updates,
+                  sizes: nextSizes,
+                  ...(Object.keys(sanitizedSizePrices).length > 0
+                    ? { sizePrices: sanitizedSizePrices }
+                    : { sizePrices: undefined }),
+                };
                 res.statusCode = 200;
                 return res.end(JSON.stringify({
                   success: true,
@@ -4780,18 +4800,22 @@ function localApiDevPlugin(): Plugin {
                 return res.end(JSON.stringify({ success: false, error: 'Order must contain at least one item.' }));
               }
 
-              // Authoritative server-side cost and gross profit calculation
+              // Authoritative server-side cost, per-size selling price, and gross profit calculation
               let totalCost = 0;
+              let authoritativeSubtotal = 0;
               const verifiedItems = rawOrder.items.map((it: any) => {
                 const prodId = it.product?.id || it.productId || it.id;
                 const prod = devProducts.find((p) => p.id === prodId);
                 const qty = Number(it.quantity) || 1;
-                const buyingPrice = prod?.buyingPrice != null ? Number(prod.buyingPrice) : Math.round((Number(prod?.price || it.product?.price || it.price || 0) * 0.6));
-                const sellingPrice = Number(prod?.price || it.product?.price || it.price || 0);
+                const sellingPrice = prod
+                  ? resolveProductSizePrice(prod, it.selectedSize)
+                  : Number(it.product?.price || it.price || 0);
+                const buyingPrice = prod?.buyingPrice != null ? Number(prod.buyingPrice) : Math.round(sellingPrice * 0.6);
                 const itemCost = buyingPrice * qty;
                 const itemRev = sellingPrice * qty;
                 const itemGrossProfit = itemRev - itemCost;
                 totalCost += itemCost;
+                authoritativeSubtotal += itemRev;
                 return {
                   ...it,
                   quantity: qty,
@@ -4799,11 +4823,37 @@ function localApiDevPlugin(): Plugin {
                   sellingPriceSnapshot: sellingPrice,
                   productCost: itemCost,
                   productGrossProfit: itemGrossProfit,
-                  product: prod ? { ...prod, buyingPrice: undefined, unitProfit: undefined } : (it.product || { id: prodId, title: it.title, price: sellingPrice }),
+                  product: prod ? { ...prod, price: sellingPrice, buyingPrice: undefined, unitProfit: undefined } : (it.product || { id: prodId, title: it.title, price: sellingPrice }),
                 };
               });
 
-              const totalGrossProfit = (Number(rawOrder.subtotal) || 0) - totalCost;
+              authoritativeSubtotal = Math.round(authoritativeSubtotal * 100) / 100;
+              const deliveryZone = rawOrder.customer?.deliveryZone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka';
+              const authoritativeDeliveryFee = deliveryZone === 'outside_dhaka'
+                ? (Number(devSettings.outsideDhakaFee) || 150)
+                : (Number(devSettings.insideDhakaFee) || 80);
+
+              let authoritativeDiscount = 0;
+              let finalCouponCode: string | undefined = undefined;
+              const rawCoupon = typeof rawOrder.couponCode === 'string' ? rawOrder.couponCode.trim().toUpperCase() : '';
+              if (rawCoupon) {
+                const matchedCoupon = devCoupons.find((c) => c.code.toUpperCase() === rawCoupon && c.isActive);
+                if (matchedCoupon && authoritativeSubtotal >= (matchedCoupon.minSpend || 0)) {
+                  finalCouponCode = matchedCoupon.code;
+                  if (matchedCoupon.discountType === 'percentage') {
+                    authoritativeDiscount = Math.round((authoritativeSubtotal * matchedCoupon.discountValue) / 100);
+                  } else if (matchedCoupon.discountType === 'fixed') {
+                    authoritativeDiscount = Math.min(authoritativeSubtotal, matchedCoupon.discountValue);
+                  } else if (matchedCoupon.discountType === 'free_shipping') {
+                    authoritativeDiscount = authoritativeDeliveryFee;
+                  }
+                }
+              }
+              const authoritativeTotalAmount = Math.max(
+                0,
+                Math.round((authoritativeSubtotal + authoritativeDeliveryFee - authoritativeDiscount) * 100) / 100
+              );
+              const totalGrossProfit = authoritativeSubtotal - totalCost;
 
               // Anti-Spam check
               if (devSettings.blockedPhoneNumbers && Array.isArray(devSettings.blockedPhoneNumbers)) {
@@ -5006,6 +5056,11 @@ function localApiDevPlugin(): Plugin {
                 id: freshOrderId,
                 orderNumber: freshOrderNum,
                 items: verifiedItems,
+                subtotal: authoritativeSubtotal,
+                deliveryFee: authoritativeDeliveryFee,
+                couponCode: finalCouponCode,
+                discountAmount: authoritativeDiscount,
+                totalAmount: authoritativeTotalAmount,
                 paymentMethod,
                 paymentStatus,
                 shippingStatus,
@@ -5016,8 +5071,8 @@ function localApiDevPlugin(): Plugin {
                 advancePaymentNote: undefined,
                 advancePaymentUpdatedAt: undefined,
                 advancePaymentUpdatedBy: undefined,
-                customerDue: Number(rawOrder.totalAmount) || 0,
-                dueAmount: Number(rawOrder.totalAmount) || 0,
+                customerDue: authoritativeTotalAmount,
+                dueAmount: authoritativeTotalAmount,
                 ipAddress: clientIp,
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
@@ -5394,7 +5449,7 @@ function localApiDevPlugin(): Plugin {
                   const rawSellingPrice =
                     it.sellingPriceSnapshot != null && !isNaN(Number(it.sellingPriceSnapshot))
                       ? Number(it.sellingPriceSnapshot)
-                      : Number(devProd.price || 0);
+                      : resolveProductSizePrice(devProd, it.selectedSize);
 
                   if (typeof rawSellingPrice !== 'number' || isNaN(rawSellingPrice) || rawSellingPrice < 0) {
                     res.statusCode = 400;
@@ -8148,7 +8203,311 @@ function localApiDevPlugin(): Plugin {
           return res.end(JSON.stringify({ success: true, deleted: true }));
         }
 
+        // ==========================================
+        // CLOUDFLARE D1 DATABASE VARIABLES & SECRETS (Super Admin Only - Local Dev)
+        // ==========================================
+        const maskDevD1Uuid = (raw?: string | null): string | null => {
+          const val = typeof raw === 'string' ? raw.trim() : '';
+          if (!val) return null;
+          if (val.length <= 4) return '••••';
+          return `••••••••-••••-••••-••••-••••••••${val.slice(-4)}`;
+        };
 
+        const readDevVarsFileMap = (): Record<string, string> => {
+          const devVarsPath = path.resolve(process.cwd(), '.dev.vars');
+          const result: Record<string, string> = {};
+          try {
+            if (!fs.existsSync(devVarsPath)) return result;
+            const lines = fs.readFileSync(devVarsPath, 'utf8').split(/\r?\n/);
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed || trimmed.startsWith('#')) continue;
+              const eqIdx = trimmed.indexOf('=');
+              if (eqIdx <= 0) continue;
+              const k = trimmed.slice(0, eqIdx).trim();
+              let v = trimmed.slice(eqIdx + 1).trim();
+              if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+                v = v.slice(1, -1);
+              }
+              if (k) result[k] = v;
+            }
+          } catch {}
+          return result;
+        };
+
+        const upsertDevVarsEntries = (updates: Record<string, string>) => {
+          const devVarsPath = path.resolve(process.cwd(), '.dev.vars');
+          let lines: string[] = [];
+          if (fs.existsSync(devVarsPath)) {
+            lines = fs.readFileSync(devVarsPath, 'utf8').split(/\r?\n/);
+          } else {
+            lines = [
+              '# Cloudflare Workers Local Development Secrets (.dev.vars)',
+              '# NEVER commit .dev.vars to version control.',
+              '',
+            ];
+          }
+          const handledKeys = new Set<string>();
+          const nextLines = lines.map((line) => {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) return line;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) return line;
+            const key = trimmed.slice(0, eqIdx).trim();
+            if (Object.prototype.hasOwnProperty.call(updates, key)) {
+              handledKeys.add(key);
+              const safeVal = String(updates[key] ?? '').replace(/[\r\n]/g, '').trim();
+              return `${key}=${safeVal}`;
+            }
+            return line;
+          });
+          for (const [key, val] of Object.entries(updates)) {
+            if (!handledKeys.has(key)) {
+              const safeVal = String(val ?? '').replace(/[\r\n]/g, '').trim();
+              nextLines.push(`${key}=${safeVal}`);
+            }
+          }
+          fs.writeFileSync(devVarsPath, `${nextLines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
+        };
+
+        if (url.pathname === '/api/admin/database/config/status' && req.method === 'GET') {
+          const authResult = requireDevAuth(req);
+          if (authResult.error) return sendDevError(res, authResult.error);
+          if (authResult.auth!.role !== 'super_admin') {
+            return sendDevError(res, {
+              status: 403,
+              body: {
+                success: false,
+                error: 'Forbidden: Only Super Administrator can view database variable and secret configuration.',
+              },
+            });
+          }
+
+          const fileVars = readDevVarsFileMap();
+          const secretDbId = (
+            process.env.D1_DATABASE_ID ||
+            process.env.CLOUDFLARE_D1_DATABASE_ID ||
+            fileVars.D1_DATABASE_ID ||
+            ''
+          ).trim();
+          const databaseName = (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rongdhonu-db').trim();
+          const bindingName = (process.env.D1_BINDING_NAME || fileVars.D1_BINDING_NAME || 'DB').trim();
+          const workerName = (process.env.WORKER_NAME || fileVars.WORKER_NAME || 'rongdhonutrade').trim();
+          const accountIdPresent = Boolean((process.env.CLOUDFLARE_ACCOUNT_ID || fileVars.CLOUDFLARE_ACCOUNT_ID || '').trim());
+          const apiTokenPresent = Boolean((process.env.CLOUDFLARE_API_TOKEN || fileVars.CLOUDFLARE_API_TOKEN || '').trim());
+
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify({
+            success: true,
+            bindingConfigured: true,
+            bindingHealthy: true,
+            bindingName,
+            databaseName,
+            databaseIdConfigured: Boolean(secretDbId),
+            maskedDatabaseId: maskDevD1Uuid(secretDbId),
+            databaseIdSource: secretDbId ? 'local_dev_vars' : 'unconfigured',
+            cloudflareSyncConfigured: {
+              accountId: accountIdPresent,
+              apiToken: apiTokenPresent,
+              workerName,
+            },
+            environment: 'local_dev',
+            availableTables: ['products', 'categories', 'orders', 'sliders', 'store_settings', 'coupons', 'reviews', 'users'],
+            wranglerCommands: [
+              'npx wrangler secret put D1_DATABASE_ID',
+              'npx wrangler secret put D1_DATABASE_NAME',
+            ],
+          }));
+        }
+
+        if (url.pathname === '/api/admin/database/config' && req.method === 'POST') {
+          const authResult = requireDevAuth(req);
+          if (authResult.error) return sendDevError(res, authResult.error);
+          if (authResult.auth!.role !== 'super_admin') {
+            return sendDevError(res, {
+              status: 403,
+              body: {
+                success: false,
+                error: 'Forbidden: Only Super Administrator can modify database variables and secrets.',
+              },
+            });
+          }
+
+          return readBody(async (body) => {
+            const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const DB_NAME_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+            const BINDING_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/;
+            const CF_ACCOUNT_REGEX = /^[0-9a-f]{32}$/i;
+            const CF_WORKER_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
+
+            const fileVars = readDevVarsFileMap();
+            const databaseId = typeof body?.databaseId === 'string' ? body.databaseId.trim() : '';
+            const databaseName = typeof body?.databaseName === 'string' ? body.databaseName.trim() : '';
+            const bindingName = typeof body?.bindingName === 'string' ? body.bindingName.trim() : '';
+            const cfAccountId = (
+              typeof body?.cloudflareAccountId === 'string' && body.cloudflareAccountId.trim()
+                ? body.cloudflareAccountId.trim()
+                : (process.env.CLOUDFLARE_ACCOUNT_ID || fileVars.CLOUDFLARE_ACCOUNT_ID || '').trim()
+            );
+            const cfApiToken = (
+              typeof body?.cloudflareApiToken === 'string' && body.cloudflareApiToken.trim()
+                ? body.cloudflareApiToken.trim()
+                : (process.env.CLOUDFLARE_API_TOKEN || fileVars.CLOUDFLARE_API_TOKEN || '').trim()
+            );
+            const workerName = (
+              typeof body?.workerName === 'string' && body.workerName.trim()
+                ? body.workerName.trim()
+                : (process.env.WORKER_NAME || fileVars.WORKER_NAME || 'rongdhonutrade').trim()
+            );
+
+            if (databaseId && !UUID_REGEX.test(databaseId)) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              return res.end(JSON.stringify({
+                success: false,
+                error: 'Invalid D1 Database ID format. Expected a valid UUID.',
+              }));
+            }
+            if (databaseName && !DB_NAME_REGEX.test(databaseName)) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              return res.end(JSON.stringify({
+                success: false,
+                error: 'Invalid D1 Database Name.',
+              }));
+            }
+            if (bindingName && !BINDING_REGEX.test(bindingName)) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              return res.end(JSON.stringify({
+                success: false,
+                error: 'Invalid D1 Binding Name.',
+              }));
+            }
+
+            const updatesToPersist: Record<string, string> = {};
+            if (databaseId) {
+              process.env.D1_DATABASE_ID = databaseId;
+              updatesToPersist.D1_DATABASE_ID = databaseId;
+            }
+            if (databaseName) {
+              process.env.D1_DATABASE_NAME = databaseName;
+              updatesToPersist.D1_DATABASE_NAME = databaseName;
+            }
+            if (bindingName) {
+              process.env.D1_BINDING_NAME = bindingName;
+              updatesToPersist.D1_BINDING_NAME = bindingName;
+            }
+            if (Object.keys(updatesToPersist).length > 0) {
+              upsertDevVarsEntries(updatesToPersist);
+            }
+
+            let cloudflareSynced = false;
+            const wantCfSync = Boolean(body?.syncToCloudflare);
+            if (wantCfSync) {
+              if (!cfAccountId || !CF_ACCOUNT_REGEX.test(cfAccountId)) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json');
+                return res.end(JSON.stringify({
+                  success: false,
+                  error: 'Valid 32-character Cloudflare Account ID is required to push secrets.',
+                }));
+              }
+              if (!cfApiToken || /[\r\n]/.test(cfApiToken)) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json');
+                return res.end(JSON.stringify({
+                  success: false,
+                  error: 'Valid Cloudflare API Token is required to push secrets.',
+                }));
+              }
+              if (!CF_WORKER_REGEX.test(workerName)) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json');
+                return res.end(JSON.stringify({
+                  success: false,
+                  error: 'Invalid Cloudflare Worker name.',
+                }));
+              }
+
+              const effectiveDbId = databaseId || (process.env.D1_DATABASE_ID || fileVars.D1_DATABASE_ID || '').trim();
+              const entriesToPush: Array<{ name: string; text: string; type: 'secret_text' | 'plain_text' }> = [];
+              if (effectiveDbId) entriesToPush.push({ name: 'D1_DATABASE_ID', text: effectiveDbId, type: 'secret_text' });
+              if (databaseName) entriesToPush.push({ name: 'D1_DATABASE_NAME', text: databaseName, type: 'plain_text' });
+              if (bindingName) entriesToPush.push({ name: 'D1_BINDING_NAME', text: bindingName, type: 'plain_text' });
+
+              const cfEndpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfAccountId)}/workers/scripts/${encodeURIComponent(workerName)}/secrets`;
+              for (const entry of entriesToPush) {
+                const cfRes = await fetch(cfEndpoint, {
+                  method: 'PUT',
+                  headers: {
+                    Authorization: `Bearer ${cfApiToken}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify(entry),
+                });
+                const cfJson: any = await cfRes.json().catch(() => ({}));
+                if (!cfRes.ok || cfJson?.success === false) {
+                  res.statusCode = 502;
+                  res.setHeader('Content-Type', 'application/json');
+                  return res.end(JSON.stringify({
+                    success: false,
+                    error: `Cloudflare sync failed for ${entry.name}: ${cfJson?.errors?.[0]?.message || `HTTP ${cfRes.status}`}`,
+                  }));
+                }
+              }
+              cloudflareSynced = true;
+            }
+
+            const finalSecretId = (process.env.D1_DATABASE_ID || fileVars.D1_DATABASE_ID || '').trim();
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            return res.end(JSON.stringify({
+              success: true,
+              localDevSaved: Object.keys(updatesToPersist).length > 0,
+              cloudflareSynced,
+              message: cloudflareSynced
+                ? 'Saved to .dev.vars and synced directly to Cloudflare Worker Secrets.'
+                : 'Database variable and secret saved safely to local .dev.vars (gitignored).',
+              status: {
+                databaseName: (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rongdhonu-db').trim(),
+                bindingName: (process.env.D1_BINDING_NAME || fileVars.D1_BINDING_NAME || 'DB').trim(),
+                databaseIdConfigured: Boolean(finalSecretId),
+                maskedDatabaseId: maskDevD1Uuid(finalSecretId),
+              },
+            }));
+          });
+        }
+
+        if (url.pathname === '/api/admin/database/config/verify' && req.method === 'POST') {
+          const authResult = requireDevAuth(req);
+          if (authResult.error) return sendDevError(res, authResult.error);
+          if (authResult.auth!.role !== 'super_admin') {
+            return sendDevError(res, {
+              status: 403,
+              body: {
+                success: false,
+                error: 'Forbidden: Only Super Administrator can verify database connections.',
+              },
+            });
+          }
+
+          const fileVars = readDevVarsFileMap();
+          const secretDbId = (process.env.D1_DATABASE_ID || fileVars.D1_DATABASE_ID || '').trim();
+          const dbName = (process.env.D1_DATABASE_NAME || fileVars.D1_DATABASE_NAME || 'rongdhonu-db').trim();
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify({
+            success: true,
+            healthy: true,
+            latencyMs: 1,
+            tableCount: 8,
+            message: secretDbId
+              ? `Local dev store active. D1_DATABASE_ID secret is configured for "${dbName}".`
+              : `Local dev store active. Set D1_DATABASE_ID secret above before remote Wrangler deploy/migration.`,
+          }));
+        }
 
         if (url.pathname.startsWith('/api/')) {
           res.setHeader('Content-Type', 'application/json');

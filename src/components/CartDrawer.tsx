@@ -8,7 +8,7 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { parseColorOption } from '../utils/productVariants';
+import { parseColorOption, resolveProductSizePrice } from '../utils/productVariants';
 import { getResponsiveImageUrl } from '../utils/responsiveImage';
 import { ErrorBoundary } from './ErrorBoundary';
 
@@ -148,7 +148,7 @@ export const CartDrawer: React.FC = () => {
           contents: cart.map((it) => ({
             id: it.product.id,
             name: it.product.title,
-            price: it.product.price,
+            price: resolveProductSizePrice(it.product, it.selectedSize),
             quantity: it.quantity,
           })),
           num_items: cart.reduce((acc, it) => acc + it.quantity, 0),
@@ -234,7 +234,9 @@ export const CartDrawer: React.FC = () => {
                   </div>
 
                   <div className="space-y-3">
-                    {cart.map((item) => (
+                    {cart.map((item) => {
+                      const unitPrice = resolveProductSizePrice(item.product, item.selectedSize);
+                      return (
                       <div
                         key={`${item.product.id}-${item.selectedSize || ''}-${item.selectedColor || ''}`}
                         className="flex gap-3 p-3 bg-slate-50 rounded-2xl border border-slate-200 relative group"
@@ -254,7 +256,7 @@ export const CartDrawer: React.FC = () => {
                             {item.product.title}
                           </h4>
                           <p className="text-xs text-rose-600 font-bold font-display mt-0.5">
-                            ৳ {item.product.price.toLocaleString()} BDT
+                            ৳ {unitPrice.toLocaleString()} BDT
                           </p>
                           {(item.selectedSize || item.selectedColor) && (
                             <div className="flex items-center gap-1.5 flex-wrap mt-1">
@@ -317,7 +319,7 @@ export const CartDrawer: React.FC = () => {
                               </button>
                             </div>
                             <span className="text-[11px] text-slate-400">
-                              Total: ৳ {(item.product.price * item.quantity).toLocaleString()}
+                              Total: ৳ {(unitPrice * item.quantity).toLocaleString()}
                             </span>
                           </div>
                         </div>
@@ -332,7 +334,8 @@ export const CartDrawer: React.FC = () => {
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 

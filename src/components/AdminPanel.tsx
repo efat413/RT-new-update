@@ -82,6 +82,8 @@ import {
   Video,
   Play,
   Printer,
+  Database,
+  Terminal,
 } from 'lucide-react';
 import { extractYouTubeVideoId } from '../utils/youtube';
 import { generateProductSlug } from '../utils/seo';
@@ -89,6 +91,8 @@ import {
   parseColorOption,
   formatColorOption,
   POPULAR_COLOR_PALETTES,
+  resolveProductSizePrice,
+  sanitizeSizePrices,
 } from '../utils/productVariants';
 import { useStore } from '../context/StoreContext';
 import {
@@ -220,7 +224,7 @@ const AdminTabFallback: React.FC = () => (
     <span className="text-xs font-medium text-slate-500">Loading module...</span>
   </div>
 );
-import { uploadApi, profitAnalyticsApi, productsApi } from '../services/storeApi';
+import { uploadApi, profitAnalyticsApi, productsApi, databaseConfigApi, DatabaseConfigStatus } from '../services/storeApi';
 import { orderApi } from '../services/orderApi';
 import { formatWhatsAppLink, normalizeWhatsAppNumber, normalizeAndValidatePhone } from '../utils/phone';
 import { copyToClipboardSafe } from '../utils/clipboard';
@@ -599,6 +603,7 @@ const AdminPanelContent: React.FC = () => {
 
   // Custom Product Sizes & Colors states
   const [prodSizes, setProdSizes] = useState<string[]>([]);
+  const [prodSizePrices, setProdSizePrices] = useState<Record<string, string>>({});
   const [newSizeInput, setNewSizeInput] = useState('');
   const [numericSizeVal, setNumericSizeVal] = useState('');
   const [numericSizeUnit, setNumericSizeUnit] = useState<string>('none');
@@ -801,9 +806,32 @@ const AdminPanelContent: React.FC = () => {
   const [overviewFocusFilter, setOverviewFocusFilter] = useState<'all' | 'revenue' | 'orders_health' | 'inventory'>('all');
 
   // 5. Store Settings section filter
-  const [settingsSectionFilter, setSettingsSectionFilter] = useState<'all' | 'bank' | 'delivery' | 'footer' | 'general' | 'pixels' | 'courier'>(
-    (adminSettingsSection as any) || 'all'
-  );
+  const [settingsSectionFilter, setSettingsSectionFilter] = useState<
+    'all' | 'bank' | 'delivery' | 'footer' | 'general' | 'pixels' | 'courier' | 'database'
+  >((adminSettingsSection as any) || 'all');
+
+  // Cloudflare Database Variables & Secrets state (Super Admin Only)
+  const [dbConfigStatus, setDbConfigStatus] = useState<DatabaseConfigStatus | null>(null);
+  const [isLoadingDbConfig, setIsLoadingDbConfig] = useState(false);
+  const [isSavingDbConfig, setIsSavingDbConfig] = useState(false);
+  const [isVerifyingDbConfig, setIsVerifyingDbConfig] = useState(false);
+  const [dbConfigError, setDbConfigError] = useState<string | null>(null);
+  const [dbConfigSuccess, setDbConfigSuccess] = useState<string | null>(null);
+  const [dbFormDatabaseId, setDbFormDatabaseId] = useState('');
+  const [dbFormDatabaseName, setDbFormDatabaseName] = useState('rongdhonu-db');
+  const [dbFormBindingName, setDbFormBindingName] = useState('DB');
+  const [dbFormAccountId, setDbFormAccountId] = useState('');
+  const [dbFormApiToken, setDbFormApiToken] = useState('');
+  const [dbFormWorkerName, setDbFormWorkerName] = useState('rongdhonutrade');
+  const [showDbIdInput, setShowDbIdInput] = useState(false);
+  const [showDbTokenInput, setShowDbTokenInput] = useState(false);
+  const [showCfSyncFields, setShowCfSyncFields] = useState(false);
+  const [dbVerifyResult, setDbVerifyResult] = useState<{
+    healthy: boolean;
+    message: string;
+    latencyMs?: number;
+    tableCount?: number;
+  } | null>(null);
 
   // 6. Accounts role filter
   const [accountRoleFilter, setAccountRoleFilter] = useState<'all' | 'super_admin' | 'sub_admin' | 'admin' | 'customer'>('all');
@@ -904,6 +932,35 @@ const AdminPanelContent: React.FC = () => {
     currentUser &&
     currentUser.role === 'super_admin'
   );
+
+  const loadDatabaseConfigStatus = useCallback(async () => {
+    if (!isSuperAdmin) return;
+    setIsLoadingDbConfig(true);
+    setDbConfigError(null);
+    try {
+      const res = await databaseConfigApi.getStatus();
+      if (res.success && res.status) {
+        setDbConfigStatus(res.status);
+        setDbFormDatabaseName(res.status.databaseName || 'rongdhonu-db');
+        setDbFormBindingName(res.status.bindingName || 'DB');
+        if (res.status.cloudflareSyncConfigured?.workerName) {
+          setDbFormWorkerName(res.status.cloudflareSyncConfigured.workerName);
+        }
+      } else if (res.error) {
+        setDbConfigError(res.error);
+      }
+    } catch (err: any) {
+      setDbConfigError(err?.message || 'Failed to load database configuration status.');
+    } finally {
+      setIsLoadingDbConfig(false);
+    }
+  }, [isSuperAdmin]);
+
+  useEffect(() => {
+    if (activeTab === 'settings' && isSuperAdmin && !dbConfigStatus && !isLoadingDbConfig) {
+      loadDatabaseConfigStatus();
+    }
+  }, [activeTab, isSuperAdmin, dbConfigStatus, isLoadingDbConfig, loadDatabaseConfigStatus]);
 
   // Granular financial permissions for buying prices and profit visibility
   const canViewBuyingPrice = Boolean(
@@ -1476,6 +1533,7 @@ const AdminPanelContent: React.FC = () => {
     setProdFeatured(false);
     setProdVideoUrl('');
     setProdSizes([]);
+    setProdSizePrices({});
     setNewSizeInput('');
     setNumericSizeVal('');
     setNumericSizeUnit('none');
@@ -1524,6 +1582,15 @@ const AdminPanelContent: React.FC = () => {
             setProdBuyingPrice(freshBp);
             setEditingProduct((prev) => (prev && prev.id === product.id ? { ...prev, buyingPrice: freshBp } : prev));
           }
+          if (freshProduct.sizePrices && typeof freshProduct.sizePrices === 'object') {
+            const nextMap: Record<string, string> = {};
+            for (const [szKey, szVal] of Object.entries(freshProduct.sizePrices)) {
+              if (typeof szVal === 'number' && Number.isFinite(szVal) && szVal > 0) {
+                nextMap[szKey] = String(szVal);
+              }
+            }
+            setProdSizePrices(nextMap);
+          }
         }
       }).catch(() => {});
     }
@@ -1547,6 +1614,15 @@ const AdminPanelContent: React.FC = () => {
     setProdFeatured(product.featured);
     setProdVideoUrl(product.videoUrl || '');
     setProdSizes(product.sizes ? [...product.sizes] : []);
+    const initialSizePrices: Record<string, string> = {};
+    if (product.sizePrices && typeof product.sizePrices === 'object') {
+      for (const [szKey, szVal] of Object.entries(product.sizePrices)) {
+        if (typeof szVal === 'number' && Number.isFinite(szVal) && szVal > 0) {
+          initialSizePrices[szKey] = String(szVal);
+        }
+      }
+    }
+    setProdSizePrices(initialSizePrices);
     setNewSizeInput('');
     setNumericSizeVal('');
     setNumericSizeUnit('none');
@@ -1737,6 +1813,8 @@ const AdminPanelContent: React.FC = () => {
       return;
     }
 
+    const sanitizedSizePrices = sanitizeSizePrices(prodSizePrices, prodSizes);
+
     try {
       if (editingProduct) {
         const res = await updateProduct(editingProduct.id, {
@@ -1755,6 +1833,7 @@ const AdminPanelContent: React.FC = () => {
           rating: editingProduct.rating ?? 5.0,
           reviewsCount: editingProduct.reviewsCount ?? 0,
           sizes: prodSizes.length > 0 ? prodSizes : undefined,
+          sizePrices: sanitizedSizePrices,
           colors: prodColors.length > 0 ? prodColors : undefined,
           videoUrl: prodVideoUrl.trim(),
         });
@@ -1780,6 +1859,7 @@ const AdminPanelContent: React.FC = () => {
           reviewsCount: 0,
           specs: ['Standard 1-year authentic warranty', 'Verified Bangladeshi import'],
           sizes: prodSizes.length > 0 ? prodSizes : undefined,
+          sizePrices: Object.keys(sanitizedSizePrices).length > 0 ? sanitizedSizePrices : undefined,
           colors: prodColors.length > 0 ? prodColors : undefined,
           videoUrl: prodVideoUrl.trim() || undefined,
         });
@@ -2080,7 +2160,9 @@ const AdminPanelContent: React.FC = () => {
     const item = editOrderItems[index];
     if (!item) return;
     const published = products.find((p) => p.id === item.product?.id);
-    const catalogPrice = published ? published.price : Number(item.product?.price || 0);
+    const catalogPrice = published
+      ? resolveProductSizePrice(published, item.selectedSize)
+      : resolveProductSizePrice(item.product, item.selectedSize);
     handleUpdateOrderItemPrice(index, catalogPrice);
   };
 
@@ -2100,14 +2182,35 @@ const AdminPanelContent: React.FC = () => {
   };
 
   const handleUpdateOrderItemSize = (index: number, newSize: string) => {
+    const trimmedSize = newSize.trim() || undefined;
     const nextItems = editOrderItems.map((item, i) => {
       if (i !== index) return item;
+      const published = products.find((p) => p.id === item.product?.id);
+      const sourceProduct = published || item.product;
+      const hasPerSizePricing = Boolean(
+        sourceProduct?.sizePrices && Object.keys(sourceProduct.sizePrices).length > 0
+      );
+      if (hasPerSizePricing) {
+        const nextPrice = resolveProductSizePrice(sourceProduct, trimmedSize);
+        return {
+          ...item,
+          selectedSize: trimmedSize,
+          product: {
+            ...item.product,
+            price: nextPrice,
+          },
+          sellingPriceSnapshot: nextPrice,
+        };
+      }
       return {
         ...item,
-        selectedSize: newSize.trim() || undefined,
+        selectedSize: trimmedSize,
       };
     });
     setEditOrderItems(nextItems);
+    const subtotal = getEditOrderSubtotal(nextItems);
+    const discount = editingOrder?.discountAmount || 0;
+    setEditTotalAmount(Math.max(0, subtotal + editDeliveryFee - discount));
   };
 
   const handleUpdateOrderItemColor = (index: number, newColor: string) => {
@@ -2138,7 +2241,11 @@ const AdminPanelContent: React.FC = () => {
     const pub = products.find((p) => p.id === selectedAddProductId);
     if (!pub) return;
 
-    const existingIdx = editOrderItems.findIndex((it) => it.product?.id === pub.id);
+    const defaultSize = pub.sizes?.[0];
+    const resolvedUnitPrice = resolveProductSizePrice(pub, defaultSize);
+    const existingIdx = editOrderItems.findIndex(
+      (it) => it.product?.id === pub.id && (it.selectedSize || undefined) === (defaultSize || undefined)
+    );
     let nextItems: any[];
     if (existingIdx >= 0) {
       nextItems = editOrderItems.map((it, idx) =>
@@ -2146,11 +2253,11 @@ const AdminPanelContent: React.FC = () => {
       );
     } else {
       const newItem = {
-        product: { ...pub },
+        product: { ...pub, price: resolvedUnitPrice },
         quantity: 1,
-        selectedSize: pub.sizes?.[0],
+        selectedSize: defaultSize,
         selectedColor: pub.colors?.[0],
-        sellingPriceSnapshot: pub.price,
+        sellingPriceSnapshot: resolvedUnitPrice,
         buyingPriceSnapshot: pub.buyingPrice,
       };
       nextItems = [...editOrderItems, newItem];
@@ -5696,6 +5803,21 @@ const AdminPanelContent: React.FC = () => {
               >
                 Marketing Pixels & Tracking
               </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  id="filter-settings-database"
+                  onClick={() => setSettingsSectionFilter('database')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    settingsSectionFilter === 'database'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  Database Variables & Secrets
+                </button>
+              )}
             </div>
 
             {settingsSectionFilter !== 'all' && (
@@ -5705,7 +5827,9 @@ const AdminPanelContent: React.FC = () => {
                     settingsSectionFilter === 'general' ? 'Store / Header Settings' :
                     settingsSectionFilter === 'delivery' ? 'Delivery Fees' :
                     settingsSectionFilter === 'bank' ? 'DBBL Bank & NexusPay' :
-                    settingsSectionFilter === 'footer' ? 'Footer & Legal Policies' : 'Marketing Pixels & Tracking'
+                    settingsSectionFilter === 'footer' ? 'Footer & Legal Policies' :
+                    settingsSectionFilter === 'database' ? 'Database Variables & Secrets' :
+                    'Marketing Pixels & Tracking'
                   }</strong>. Other sections are hidden.
                 </span>
                 <button
@@ -5715,6 +5839,367 @@ const AdminPanelContent: React.FC = () => {
                 >
                   Show All Settings
                 </button>
+              </div>
+            )}
+
+            {/* CLOUDFLARE DATABASE VARIABLES & SECRETS SECTION (Super Admin Only) */}
+            {(settingsSectionFilter === 'all' || settingsSectionFilter === 'database') && isSuperAdmin && (
+              <div id="settings-database-section" className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 shrink-0">
+                      <Database className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                        Cloudflare D1 Database Variables & Secrets
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-white uppercase">
+                          Super Admin Only
+                        </span>
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Configure your D1 Database ID inside Cloudflare Worker Secrets/Variables rather than hardcoding it in source code.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => loadDatabaseConfigStatus()}
+                      disabled={isLoadingDbConfig}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDbConfig ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      id="verify-db-connection-btn"
+                      onClick={async () => {
+                        setIsVerifyingDbConfig(true);
+                        setDbConfigError(null);
+                        try {
+                          const res = await databaseConfigApi.verifyConnection();
+                          setDbVerifyResult({
+                            healthy: Boolean(res.healthy && res.success),
+                            message: res.message || res.error || (res.success ? 'Database verified.' : 'Verification failed.'),
+                            latencyMs: res.latencyMs,
+                            tableCount: res.tableCount,
+                          });
+                        } finally {
+                          setIsVerifyingDbConfig(false);
+                        }
+                      }}
+                      disabled={isVerifyingDbConfig}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {isVerifyingDbConfig ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      )}
+                      Verify Connection
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Environment Status Summary */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Worker D1 Binding ({dbConfigStatus?.bindingName || 'DB'})
+                    </span>
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      {dbConfigStatus?.bindingHealthy ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          <span className="text-emerald-800">Active & Connected</span>
+                        </>
+                      ) : dbConfigStatus?.bindingConfigured ? (
+                        <>
+                          <AlertCircle className="w-4 h-4 text-amber-600" />
+                          <span className="text-amber-800">Bound (Check Schema)</span>
+                        </>
+                      ) : (
+                        <>
+                          <Info className="w-4 h-4 text-slate-500" />
+                          <span className="text-slate-700">
+                            {dbConfigStatus?.environment === 'local_dev' ? 'Local Dev Store' : 'Binding Not Attached'}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Secret: D1_DATABASE_ID
+                    </span>
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      {dbConfigStatus?.databaseIdConfigured ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="font-mono text-slate-800 truncate">
+                            {dbConfigStatus.maskedDatabaseId}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span className="text-amber-800">Not Configured in Env</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Variable: D1_DATABASE_NAME
+                    </span>
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 font-mono">
+                      <span>{dbConfigStatus?.databaseName || 'rongdhonu-db'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {dbVerifyResult && (
+                  <div className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+                    dbVerifyResult.healthy
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}>
+                    <span className="flex items-center gap-2">
+                      {dbVerifyResult.healthy ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                      {dbVerifyResult.message}
+                    </span>
+                    {dbVerifyResult.latencyMs != null && (
+                      <span className="font-mono text-[11px] shrink-0">
+                        {dbVerifyResult.latencyMs}ms{dbVerifyResult.tableCount != null ? ` • ${dbVerifyResult.tableCount} tables` : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {dbConfigSuccess && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{dbConfigSuccess}</span>
+                  </div>
+                )}
+
+                {dbConfigError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{dbConfigError}</span>
+                  </div>
+                )}
+
+                {/* Form to Save Variable & Secret */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+                  <div>
+                    <label htmlFor="db-var-name-input" className="block text-xs font-bold text-slate-700 mb-1">
+                      D1 Database Name <span className="text-[10px] font-normal text-slate-500">(Variable)</span>
+                    </label>
+                    <input
+                      id="db-var-name-input"
+                      type="text"
+                      value={dbFormDatabaseName}
+                      onChange={(e) => setDbFormDatabaseName(e.target.value)}
+                      placeholder="rongdhonu-db"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="db-binding-name-input" className="block text-xs font-bold text-slate-700 mb-1">
+                      D1 Binding Variable <span className="text-[10px] font-normal text-slate-500">(Default: DB)</span>
+                    </label>
+                    <input
+                      id="db-binding-name-input"
+                      type="text"
+                      value={dbFormBindingName}
+                      onChange={(e) => setDbFormBindingName(e.target.value)}
+                      placeholder="DB"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="db-secret-id-input" className="block text-xs font-bold text-slate-700">
+                        D1 Database ID <span className="text-[10px] font-normal text-rose-600">(Secret UUID)</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowDbIdInput((p) => !p)}
+                        className="text-[10px] font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
+                      >
+                        {showDbIdInput ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                        {showDbIdInput ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                    <input
+                      id="db-secret-id-input"
+                      type={showDbIdInput ? 'text' : 'password'}
+                      value={dbFormDatabaseId}
+                      onChange={(e) => setDbFormDatabaseId(e.target.value)}
+                      autoComplete="off"
+                      placeholder={dbConfigStatus?.databaseIdConfigured ? 'Configured (enter new UUID to update)' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                {/* Optional Direct Push to Cloudflare Worker Secrets */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Key className="w-4 h-4 text-slate-600" />
+                      <span className="text-xs font-bold text-slate-800">
+                        Push Variable & Secret Directly to Cloudflare Worker
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCfSyncFields((prev) => !prev)}
+                      className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      {showCfSyncFields ? 'Hide Cloudflare API Credentials' : 'Configure Cloudflare Sync'}
+                    </button>
+                  </div>
+
+                  {showCfSyncFields && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                      <div>
+                        <label htmlFor="cf-account-id-input" className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Cloudflare Account ID {dbConfigStatus?.cloudflareSyncConfigured?.accountId ? '(Saved in Env)' : ''}
+                        </label>
+                        <input
+                          id="cf-account-id-input"
+                          type="text"
+                          value={dbFormAccountId}
+                          onChange={(e) => setDbFormAccountId(e.target.value)}
+                          placeholder="32-char Cloudflare Account ID"
+                          className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-800"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label htmlFor="cf-api-token-input" className="block text-[11px] font-bold text-slate-700">
+                            Cloudflare API Token (Workers Edit)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setShowDbTokenInput((p) => !p)}
+                            className="text-[10px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                          >
+                            {showDbTokenInput ? 'Hide' : 'Show'}
+                          </button>
+                        </div>
+                        <input
+                          id="cf-api-token-input"
+                          type={showDbTokenInput ? 'text' : 'password'}
+                          value={dbFormApiToken}
+                          onChange={(e) => setDbFormApiToken(e.target.value)}
+                          autoComplete="off"
+                          placeholder={dbConfigStatus?.cloudflareSyncConfigured?.apiToken ? 'Saved in Env (optional override)' : 'One-time Cloudflare API Token'}
+                          className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-800"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="cf-worker-name-input" className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Cloudflare Worker Name
+                        </label>
+                        <input
+                          id="cf-worker-name-input"
+                          type="text"
+                          value={dbFormWorkerName}
+                          onChange={(e) => setDbFormWorkerName(e.target.value)}
+                          placeholder="rongdhonutrade"
+                          className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-800"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <p className="text-[11px] text-slate-500">
+                      API tokens are never saved in browser storage or D1 tables. In local dev, variables/secrets are written strictly to gitignored <code className="font-mono text-slate-700">.dev.vars</code>.
+                    </p>
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        id="save-db-config-local-btn"
+                        disabled={isSavingDbConfig}
+                        onClick={async () => {
+                          setIsSavingDbConfig(true);
+                          setDbConfigError(null);
+                          setDbConfigSuccess(null);
+                          try {
+                            const hasCfSync = Boolean(
+                              (dbFormAccountId.trim() || dbConfigStatus?.cloudflareSyncConfigured?.accountId) &&
+                              (dbFormApiToken.trim() || dbConfigStatus?.cloudflareSyncConfigured?.apiToken)
+                            );
+                            const res = await databaseConfigApi.saveConfig({
+                              databaseId: dbFormDatabaseId.trim() || undefined,
+                              databaseName: dbFormDatabaseName.trim() || undefined,
+                              bindingName: dbFormBindingName.trim() || undefined,
+                              cloudflareAccountId: dbFormAccountId.trim() || undefined,
+                              cloudflareApiToken: dbFormApiToken.trim() || undefined,
+                              workerName: dbFormWorkerName.trim() || undefined,
+                              syncToCloudflare: hasCfSync && showCfSyncFields,
+                            });
+                            if (!res.success) {
+                              setDbConfigError(res.error || 'Failed to update database configuration.');
+                            } else {
+                              setDbConfigSuccess(res.message || 'Database variable and secret saved successfully.');
+                              setDbFormDatabaseId('');
+                              setDbFormApiToken('');
+                              await loadDatabaseConfigStatus();
+                            }
+                          } finally {
+                            setIsSavingDbConfig(false);
+                          }
+                        }}
+                        className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {isSavingDbConfig ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                        {showCfSyncFields ? 'Save & Push to Cloudflare Secrets' : 'Save Database Variable & Secret'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* CLI & Dashboard Quick Commands */}
+                <div className="p-3 rounded-xl bg-slate-900 text-slate-200 text-[11px] font-mono space-y-1.5">
+                  <div className="flex items-center justify-between text-slate-400 font-sans text-[11px] font-bold">
+                    <span className="flex items-center gap-1.5">
+                      <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+                      Cloudflare Wrangler Secrets & Variables Commands
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cmds = [
+                          `npx wrangler secret put D1_DATABASE_ID`,
+                          `npx wrangler secret put D1_DATABASE_NAME`,
+                          `D1_DATABASE_ID="<YOUR_UUID>" npm run d1:migrate`,
+                          `D1_DATABASE_ID="<YOUR_UUID>" npm run deploy`,
+                        ].join('\n');
+                        copyToClipboardSafe(cmds);
+                        showNotification('success', 'Copied', 'Cloudflare CLI commands copied to clipboard.');
+                      }}
+                      className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" /> Copy Commands
+                    </button>
+                  </div>
+                  <div>npx wrangler secret put D1_DATABASE_ID</div>
+                  <div>npx wrangler secret put D1_DATABASE_NAME</div>
+                  <div className="text-slate-400">
+                    # Dashboard: Workers & Pages &rarr; {dbFormWorkerName || 'rongdhonutrade'} &rarr; Settings &rarr; Variables and Secrets + Bindings (DB)
+                  </div>
+                </div>
               </div>
             )}
 
@@ -9059,7 +9544,10 @@ const AdminPanelContent: React.FC = () => {
                       {prodSizes.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setProdSizes([])}
+                          onClick={() => {
+                            setProdSizes([]);
+                            setProdSizePrices({});
+                          }}
                           className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
                         >
                           Clear all sizes
@@ -9316,25 +9804,104 @@ const AdminPanelContent: React.FC = () => {
                       </button>
                     </div>
 
-                    {/* Current Added Sizes Chips */}
+                    {/* Current Added Sizes with Per-Size Pricing Inputs */}
                     {prodSizes.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {prodSizes.map((sz, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-2xs"
-                          >
-                            <span>{sz}</span>
-                            <button
-                              type="button"
-                              onClick={() => setProdSizes((prev) => prev.filter((_, i) => i !== idx))}
-                              className="text-slate-300 hover:text-white cursor-pointer"
-                              title={`Remove size ${sz}`}
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
+                      <div className="space-y-2 pt-1">
+                        <div className="flex items-center justify-between text-[11px] bg-indigo-50/70 border border-indigo-200/80 rounded-xl px-3 py-1.5 text-indigo-900">
+                          <span className="font-semibold">
+                            Per-Size Pricing (Optional): Set a specific selling price for each size, or leave blank to use Base Price (৳{Number(prodPrice || 0).toLocaleString()}).
                           </span>
-                        ))}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {prodSizes.map((sz, idx) => {
+                            const customPriceStr = prodSizePrices[sz] ?? '';
+                            const hasCustomPrice =
+                              customPriceStr.trim() !== '' &&
+                              !isNaN(Number(customPriceStr)) &&
+                              Number(customPriceStr) > 0;
+                            const isDifferentFromBase =
+                              hasCustomPrice && Number(customPriceStr) !== Number(prodPrice || 0);
+                            return (
+                              <div
+                                key={`${sz}-${idx}`}
+                                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-colors ${
+                                  isDifferentFromBase
+                                    ? 'bg-emerald-50/60 border-emerald-300'
+                                    : 'bg-white border-slate-200'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">
+                                    {sz}
+                                  </span>
+                                  {isDifferentFromBase && (
+                                    <span className="text-[10px] font-bold text-emerald-700 shrink-0">
+                                      Custom
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <div className="relative w-24">
+                                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
+                                      ৳
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="1"
+                                      data-size-price-input={sz}
+                                      value={customPriceStr}
+                                      onChange={(e) => {
+                                        const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                                        setProdSizePrices((prev) => ({
+                                          ...prev,
+                                          [sz]: cleaned,
+                                        }));
+                                      }}
+                                      placeholder={prodPrice !== '' ? String(prodPrice) : '0'}
+                                      title={`Custom selling price for size ${sz} (leave empty for base price ৳${Number(prodPrice || 0)})`}
+                                      className="w-full pl-5 pr-2 py-1 bg-slate-50 focus:bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                  </div>
+
+                                  {customPriceStr !== '' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setProdSizePrices((prev) => {
+                                          const copy = { ...prev };
+                                          delete copy[sz];
+                                          return copy;
+                                        })
+                                      }
+                                      className="p-1 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                                      title={`Reset size ${sz} to base price`}
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setProdSizes((prev) => prev.filter((_, i) => i !== idx));
+                                      setProdSizePrices((prev) => {
+                                        const copy = { ...prev };
+                                        delete copy[sz];
+                                        return copy;
+                                      });
+                                    }}
+                                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                    title={`Remove size ${sz}`}
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     ) : (
                       <p className="text-[11px] text-slate-400 italic">
@@ -9944,7 +10511,9 @@ const AdminPanelContent: React.FC = () => {
                 <div className="space-y-3">
                   {editOrderItems.map((item, idx) => {
                     const publishedProd = products.find((p) => p.id === item.product?.id);
-                    const catalogPrice = publishedProd ? publishedProd.price : Number(item.product?.price || 0);
+                    const catalogPrice = publishedProd
+                      ? resolveProductSizePrice(publishedProd, item.selectedSize)
+                      : resolveProductSizePrice(item.product, item.selectedSize);
                     const orderUnitPrice = Number(item.product?.price || 0);
                     const delta = orderUnitPrice - catalogPrice;
                     const itemTotal = orderUnitPrice * Number(item.quantity || 1);
@@ -10106,11 +10675,18 @@ const AdminPanelContent: React.FC = () => {
                                 className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-rose-500 focus:bg-white transition-all cursor-pointer"
                               >
                                 <option value="">-- No Size / None --</option>
-                                {availableSizes.map((sz) => (
-                                  <option key={sz} value={sz}>
-                                    {sz}
-                                  </option>
-                                ))}
+                                {availableSizes.map((sz) => {
+                                  const szPrice = publishedProd
+                                    ? resolveProductSizePrice(publishedProd, sz)
+                                    : resolveProductSizePrice(item.product, sz);
+                                  const hasCustomSzPrice =
+                                    Boolean((publishedProd?.sizePrices || item.product?.sizePrices)?.[sz] != null);
+                                  return (
+                                    <option key={sz} value={sz}>
+                                      {sz}{hasCustomSzPrice ? ` (৳${szPrice.toLocaleString()})` : ''}
+                                    </option>
+                                  );
+                                })}
                                 <option value="__custom__">Custom / Other Size...</option>
                               </select>
                               {(!availableSizes.includes(item.selectedSize || '') && Boolean(item.selectedSize)) && (

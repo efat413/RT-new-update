@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0022: Granular Review RBAC Permissions
--- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: rongdhonu-db (Configured via D1_DATABASE_ID Secret/Variable)
 --
 -- Part 6 of 8: Integrates granular review permissions:
 -- - reviews.view

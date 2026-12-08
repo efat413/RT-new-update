@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0023: Review Images Binary BLOB Storage
--- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: rongdhonu-db (Configured via D1_DATABASE_ID Secret/Variable)
 --
 -- Safe additive table for storing customer & admin review photos directly
 -- in Cloudflare D1 as binary BLOBs up to 2MB per image.

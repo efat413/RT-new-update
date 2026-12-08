@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Star, ShoppingCart, ShoppingBag, Check, Images, Heart, Share2, Eye } from 'lucide-react';
 import { Product } from '../types';
 import { useStore } from '../context/StoreContext';
-import { parseColorOption } from '../utils/productVariants';
+import { parseColorOption, getProductPriceSummary } from '../utils/productVariants';
 import { getResponsiveImageProps } from '../utils/responsiveImage';
 
 interface ProductCardProps {
@@ -104,9 +104,12 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({ product, priority = 
   const hasMultipleImages = Boolean(product.images && product.images.length > 1);
   const secondaryImage = hasMultipleImages && product.images ? product.images[1] : null;
 
+  const priceSummary = getProductPriceSummary(product);
+  const displayCardBasePrice = priceSummary.hasVaryingPrices ? priceSummary.minPrice : priceSummary.basePrice;
+
   const discountPercent =
-    product.originalPrice && product.originalPrice > product.price
-      ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
+    product.originalPrice && product.originalPrice > displayCardBasePrice
+      ? Math.round(((product.originalPrice - displayCardBasePrice) / product.originalPrice) * 100)
       : 0;
 
   const primaryImgProps = getResponsiveImageProps(product.imageUrl, 'card', { priority });
@@ -326,9 +329,11 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({ product, priority = 
           <div className="flex items-baseline justify-between gap-1">
             <div className="flex items-baseline gap-1 sm:gap-1.5 truncate">
               <span className="text-sm sm:text-lg font-bold font-display text-slate-900">
-                ৳ {product.price.toLocaleString()}
+                {priceSummary.hasVaryingPrices
+                  ? `৳ ${priceSummary.minPrice.toLocaleString()} - ${priceSummary.maxPrice.toLocaleString()}`
+                  : `৳ ${priceSummary.basePrice.toLocaleString()}`}
               </span>
-              {product.originalPrice && (
+              {!priceSummary.hasVaryingPrices && product.originalPrice && product.originalPrice > priceSummary.basePrice && (
                 <span className="text-[10px] sm:text-xs text-slate-400 line-through truncate">
                   ৳ {product.originalPrice.toLocaleString()}
                 </span>
@@ -388,6 +393,8 @@ export const ProductCard = React.memo(ProductCardComponent, (prev, next) => {
     prev.product.imageUrl === next.product.imageUrl &&
     prev.product.title === next.product.title &&
     prev.product.rating === next.product.rating &&
-    prev.product.reviewsCount === next.product.reviewsCount
+    prev.product.reviewsCount === next.product.reviewsCount &&
+    JSON.stringify(prev.product.sizes || []) === JSON.stringify(next.product.sizes || []) &&
+    JSON.stringify(prev.product.sizePrices || {}) === JSON.stringify(next.product.sizePrices || {})
   );
 });

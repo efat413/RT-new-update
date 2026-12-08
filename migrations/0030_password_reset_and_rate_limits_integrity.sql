@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0030: Password Reset & Rate Limits Integrity
--- Target Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: rongdhonu-db (Configured via D1_DATABASE_ID Secret/Variable)
 --
 -- Safe & idempotent schema update:
 -- 1. Guarantees password_reset_tokens table and indexes exist on remote D1

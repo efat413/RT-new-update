@@ -1,9 +1,9 @@
 -- ==============================================================
 -- Cloudflare D1 Database Schema for Rongdhonu Trade E-Commerce
--- Database: rongdhonu-db (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Database: rongdhonu-db (Configure D1_DATABASE_ID via Cloudflare Variables/Secrets)
 --
 -- Apply to Cloudflare D1 with:
---   npx wrangler d1 execute rongdhonu-db --remote --file=./schema.sql
+--   npm run d1:migrate
 -- ==============================================================
 
 -- 1. PRODUCTS TABLE
@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS products (
   reviews_count INTEGER DEFAULT 0,
   specs_json TEXT DEFAULT '[]',
   sizes_json TEXT DEFAULT '[]',
+  size_prices_json TEXT DEFAULT '{}',
   colors_json TEXT DEFAULT '[]',
   sku TEXT,
   video_url TEXT,

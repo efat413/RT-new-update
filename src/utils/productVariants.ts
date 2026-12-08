@@ -267,3 +267,110 @@ export const NUMERICAL_SIZE_PRESETS = {
     values: ['50ml', '100ml', '200ml', '250ml', '500ml'],
   },
 };
+
+export interface ProductPriceSummary {
+  basePrice: number;
+  minPrice: number;
+  maxPrice: number;
+  hasVaryingPrices: boolean;
+}
+
+/**
+ * Sanitizes a raw sizePrices map into a clean Record<string, number> containing
+ * only valid trimmed size keys and finite non-negative prices.
+ * When validSizes is provided, filters to sizes present in validSizes.
+ */
+export function sanitizeSizePrices(
+  rawSizePrices: unknown,
+  validSizes?: string[]
+): Record<string, number> {
+  if (!rawSizePrices || typeof rawSizePrices !== 'object' || Array.isArray(rawSizePrices)) {
+    return {};
+  }
+
+  const allowedSet = Array.isArray(validSizes)
+    ? new Set(validSizes.map((s) => String(s || '').trim()).filter(Boolean))
+    : null;
+
+  const result: Record<string, number> = {};
+  for (const [rawKey, rawVal] of Object.entries(rawSizePrices as Record<string, unknown>)) {
+    const key = String(rawKey || '').trim();
+    if (!key) continue;
+    if (allowedSet && !allowedSet.has(key)) continue;
+
+    if (rawVal === null || rawVal === undefined || rawVal === '') continue;
+    const numeric = typeof rawVal === 'number' ? rawVal : Number(String(rawVal).trim());
+    if (!Number.isFinite(numeric) || Number.isNaN(numeric) || numeric < 0) continue;
+
+    result[key] = Math.round(numeric * 100) / 100;
+  }
+
+  return result;
+}
+
+/**
+ * Resolves the authoritative unit selling price for a product and selected size.
+ * Falls back to product.price when no size is selected or the size has no override.
+ */
+export function resolveProductSizePrice(
+  product: { price?: number; sizePrices?: Record<string, number> } | null | undefined,
+  selectedSize?: string | null
+): number {
+  const rawBase = Number(product?.price);
+  const basePrice = Number.isFinite(rawBase) && rawBase >= 0 ? Math.round(rawBase * 100) / 100 : 0;
+  const sizeKey = typeof selectedSize === 'string' ? selectedSize.trim() : '';
+
+  if (!sizeKey || !product?.sizePrices || typeof product.sizePrices !== 'object') {
+    return basePrice;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(product.sizePrices, sizeKey)) {
+    const exactVal = Number(product.sizePrices[sizeKey]);
+    if (Number.isFinite(exactVal) && exactVal >= 0) {
+      return Math.round(exactVal * 100) / 100;
+    }
+  }
+
+  for (const [k, v] of Object.entries(product.sizePrices)) {
+    if (k.trim() === sizeKey) {
+      const matchedVal = Number(v);
+      if (Number.isFinite(matchedVal) && matchedVal >= 0) {
+        return Math.round(matchedVal * 100) / 100;
+      }
+    }
+  }
+
+  return basePrice;
+}
+
+/**
+ * Summarizes the effective price range across a product's configured sizes.
+ */
+export function getProductPriceSummary(
+  product: { price?: number; sizes?: string[]; sizePrices?: Record<string, number> } | null | undefined
+): ProductPriceSummary {
+  const basePrice = resolveProductSizePrice(product, undefined);
+  const sizes = Array.isArray(product?.sizes)
+    ? product!.sizes.map((s) => String(s || '').trim()).filter(Boolean)
+    : [];
+
+  if (sizes.length === 0 || !product?.sizePrices || Object.keys(product.sizePrices).length === 0) {
+    return {
+      basePrice,
+      minPrice: basePrice,
+      maxPrice: basePrice,
+      hasVaryingPrices: false,
+    };
+  }
+
+  const prices = sizes.map((sz) => resolveProductSizePrice(product, sz));
+  const minPrice = Math.min(...prices);
+  const maxPrice = Math.max(...prices);
+
+  return {
+    basePrice,
+    minPrice,
+    maxPrice,
+    hasVaryingPrices: minPrice < maxPrice,
+  };
+}

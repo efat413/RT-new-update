@@ -4,8 +4,8 @@ All necessary production files for your website and Cloudflare D1 integration ha
 
 ## 🗄️ Cloudflare Configuration
 - **Worker Name**: `rongdhonutrade` (matches Cloudflare Workers Builds CI)
-- **Database Name**: `rongdhonu-db`
-- **Database ID**: `3276795d-5593-42c0-8e14-947f3ab1172b`
+- **Database Name Variable (`D1_DATABASE_NAME`)**: `rongdhonu-db`
+- **Database ID Secret (`D1_DATABASE_ID`)**: Configured securely via **Cloudflare Worker Secrets / Variables** or the Admin Portal (**Store Settings → Database Variables & Secrets**), never hardcoded in source files.
 - **Binding Name**: `DB` (accessed via `env.DB`)
 
 All shared e-commerce data (Products, Categories, Orders, Stock, Sliders, and Store Settings) is managed directly through Cloudflare D1 as the single source of truth across all devices and browsers.
@@ -14,25 +14,30 @@ All shared e-commerce data (Products, Categories, Orders, Stock, Sliders, and St
 
 ## 🚀 How to Deploy & Apply D1 Database Migrations
 
+### Step 0: Configure Cloudflare Secrets & Variables (One-Time Setup)
+```bash
+# Store your D1 Database ID as a Cloudflare Worker Secret:
+npx wrangler secret put D1_DATABASE_ID
+npx wrangler secret put D1_DATABASE_NAME
+```
+You can also manage these in **Cloudflare Dashboard → Workers & Pages → rongdhonutrade → Settings → Variables and Secrets**, or directly inside your website's **Admin Panel → Store Settings → Database Variables & Secrets**.
+
 ### Step 1: Apply D1 Migrations to Production Database
-Run the official Cloudflare D1 migrations command to create all tables (`products`, `categories`, `orders`, `sliders`, `store_settings`, `coupons`, `reviews`, `users`) and seed the initial catalog idempotently:
+Run the official Cloudflare D1 migrations script (passing `D1_DATABASE_ID` in your environment or `.dev.vars`) to create all tables (`products`, `categories`, `orders`, `sliders`, `store_settings`, `coupons`, `reviews`, `users`) and seed the initial catalog idempotently:
 
 ```bash
 # Apply migrations to the production Cloudflare D1 database:
-npx wrangler d1 migrations apply rongdhonu-db --remote
-
-# Or run the npm script:
-npm run d1:migrate
+D1_DATABASE_ID="<YOUR_D1_DATABASE_UUID>" npm run d1:migrate
 ```
 
 ### Step 2: Build & Deploy
-#### Option A: Automated Git CI (Cloudflare Workers Builds)
-1. Commit and push this repository to your connected GitHub/GitLab repository.
-2. Cloudflare Workers Builds automatically builds (`npm run build`) and deploys the Worker named `rongdhonutrade`.
+#### Option A: Automated Git CI (Cloudflare Workers Builds / GitHub Actions)
+1. Store `D1_DATABASE_ID` in GitHub/Cloudflare Secrets and `D1_DATABASE_NAME` (`rongdhonu-db`) in Variables.
+2. Commit and push this repository to your connected GitHub/GitLab repository.
 3. In Cloudflare Dashboard: **Workers & Pages > Overview > rongdhonutrade > Settings > Bindings**:
    - Ensure D1 Database binding is bound:
      - Variable name: `DB`
-     - D1 Database: `rongdhonu-db` (`3276795d-5593-42c0-8e14-947f3ab1172b`)
+     - D1 Database: your `rongdhonu-db` instance
 
 #### Option B: Deploy with Wrangler CLI
 ```bash
@@ -40,21 +45,21 @@ npm run d1:migrate
 npx wrangler login
 
 # 2. Apply migrations to production D1 database:
-npx wrangler d1 migrations apply rongdhonu-db --remote
+D1_DATABASE_ID="<YOUR_D1_DATABASE_UUID>" npm run d1:migrate
 
 # 3. Build & Deploy Worker:
-npm run deploy
+D1_DATABASE_ID="<YOUR_D1_DATABASE_UUID>" npm run deploy
 ```
 
 ---
 
 ## 🔍 Troubleshooting: Error 10181 ("database not found")
-If Cloudflare reports `D1 binding 'DB' references database '3276795d-5593-42c0-8e14-947f3ab1172b' which was not found [code: 10181]`:
-1. **Account Isolation**: Cloudflare D1 databases are account-scoped. If you have more than one Cloudflare account (e.g. personal vs company, or multiple email logins), the D1 database `3276795d-5593-42c0-8e14-947f3ab1172b` was created in Account A, but the Worker `rongdhonutrade` / CI Token is deploying to Account B.
+If Cloudflare reports `D1 binding 'DB' references database '<D1_DATABASE_ID>' which was not found [code: 10181]`:
+1. **Account Isolation**: Cloudflare D1 databases are account-scoped. If you have more than one Cloudflare account (e.g. personal vs company, or multiple email logins), the D1 database referenced by your `D1_DATABASE_ID` secret was created in Account A, but the Worker `rongdhonutrade` / CI Token is deploying to Account B.
 2. **Resolution**:
    - Run `npx wrangler d1 list` to verify which account ID owns `rongdhonu-db`.
    - Ensure the CI deployment API token (`CLOUDFLARE_API_TOKEN`) or Workers Builds project is created under that exact same Cloudflare account.
-   - Alternatively, add `"account_id": "<YOUR_ACCOUNT_ID>"` in `wrangler.json` to lock the deployment to the correct account.
+   - Verify `D1_DATABASE_ID` in Cloudflare Secrets / GitHub Secrets matches the database UUID in that account.
 
 ---
 
