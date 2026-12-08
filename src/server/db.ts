@@ -43,6 +43,7 @@ import {
   generateLegacyPermissionFlags,
 } from './permissions';
 import { sanitizeReviewImageReference } from './imageSecurity';
+import { normalizeSizePrices, getProductSizePrice } from '../utils/productVariants';
 import { sendMetaMessengerMessage } from './facebookMessenger';
 import { validateIncomingMessage24HourWindow, isRecipientEligibleFor24HourFilter } from '../utils/facebookPolicy';
 
@@ -92,7 +93,7 @@ export async function getProductTableColumns(db: D1Database): Promise<Set<string
   return new Set([
     'id', 'slug', 'title', 'price', 'original_price', 'buying_price', 'featured_sort_order', 'display_order', 'video_url', 'category_id', 'description',
     'image_url', 'images_json', 'stock', 'featured', 'rating', 'reviews_count',
-    'specs_json', 'sizes_json', 'colors_json', 'sku', 'status', 'created_at', 'updated_at'
+    'specs_json', 'sizes_json', 'size_prices_json', 'colors_json', 'sku', 'status', 'created_at', 'updated_at'
   ]);
 }
 
@@ -166,6 +167,18 @@ export async function ensureProductTableSchema(db: D1Database): Promise<Set<stri
         console.log('[D1] Self-healed: added missing slug column to products table.');
       } catch (err: any) {
         console.warn('[D1] slug column addition notice:', err?.message || err);
+      }
+    }
+
+    // Self-heal: size_prices_json column for per-size product pricing
+    if (!columns.has('size_prices_json')) {
+      try {
+        await db.prepare('ALTER TABLE products ADD COLUMN size_prices_json TEXT').run();
+        cachedProductTableColumns = null;
+        columns = await getProductTableColumns(db);
+        console.log('[D1] Self-healed: added missing size_prices_json column to products table.');
+      } catch (err: any) {
+        console.warn('[D1] size_prices_json column addition notice:', err?.message || err);
       }
     }
 
@@ -329,6 +342,7 @@ export function buildSelectProductColumns(availableColumns: Set<string>, include
     'reviews_count',
     'specs_json',
     'sizes_json',
+    'size_prices_json',
     'colors_json',
     'sku',
     'video_url',
@@ -663,6 +677,8 @@ export function rowToProduct(row: ProductRow): Product {
     sizes = JSON.parse(row.sizes_json || '[]');
   } catch {}
 
+  const sizePrices = normalizeSizePrices(row.size_prices_json, sizes);
+
   let colors: string[] = [];
   try {
     colors = JSON.parse(row.colors_json || '[]');
@@ -694,6 +710,7 @@ export function rowToProduct(row: ProductRow): Product {
       : 0,
     specs,
     sizes,
+    sizePrices: Object.keys(sizePrices).length > 0 ? sizePrices : undefined,
     colors,
     sku: row.sku || undefined,
     videoUrl: row.video_url || undefined,
@@ -704,10 +721,10 @@ export function rowToProduct(row: ProductRow): Product {
 }
 
 export const PUBLIC_PRODUCT_COLUMNS =
-  'id, slug, title, price, original_price, category_id, description, image_url, images_json, stock, featured, featured_sort_order, display_order, rating, reviews_count, specs_json, sizes_json, colors_json, sku, video_url, status, created_at, updated_at';
+  'id, slug, title, price, original_price, category_id, description, image_url, images_json, stock, featured, featured_sort_order, display_order, rating, reviews_count, specs_json, sizes_json, size_prices_json, colors_json, sku, video_url, status, created_at, updated_at';
 
 export const ADMIN_PRODUCT_COLUMNS =
-  'id, slug, title, price, original_price, buying_price, category_id, description, image_url, images_json, stock, featured, featured_sort_order, display_order, rating, reviews_count, specs_json, sizes_json, colors_json, sku, video_url, status, created_at, updated_at';
+  'id, slug, title, price, original_price, buying_price, category_id, description, image_url, images_json, stock, featured, featured_sort_order, display_order, rating, reviews_count, specs_json, sizes_json, size_prices_json, colors_json, sku, video_url, status, created_at, updated_at';
 
 export const CATEGORY_COLUMNS = 'id, name, slug, icon_name, description';
 
@@ -1094,8 +1111,16 @@ export async function getHomepageProducts(
     if (
       err?.message?.includes('display_order') ||
       err?.message?.includes('featured_sort_order') ||
+      err?.message?.includes('size_prices_json') ||
       err?.message?.includes('no such column')
     ) {
+      if (err?.message?.includes('size_prices_json') || err?.message?.includes('no such column')) {
+        try {
+          schemaHealingAttempted = false;
+          cachedProductTableColumns = null;
+          await ensureProductTableSchema(db);
+        } catch {}
+      }
       const fallbackFeaturedSql = `
         SELECT ${PUBLIC_PRODUCT_COLUMNS} FROM products 
         WHERE (status = 'active' OR status = 'published' OR status IS NULL OR status = '')
@@ -1591,6 +1616,7 @@ export async function insertProduct(db: D1Database, input: any): Promise<Product
   const reviewsCount = 0;
   const specs = Array.isArray(input.specs) ? input.specs : [];
   const sizes = Array.isArray(input.sizes) ? input.sizes : [];
+  const sizePrices = normalizeSizePrices(input.sizePrices ?? (input as any).size_prices, sizes);
   const colors = Array.isArray(input.colors) ? input.colors : [];
   const sku = (typeof input.sku === 'string' && input.sku.trim()) || null;
   const videoUrl = (typeof input.videoUrl === 'string' && input.videoUrl.trim())
@@ -1625,6 +1651,7 @@ export async function insertProduct(db: D1Database, input: any): Promise<Product
     { col: 'reviews_count', val: reviewsCount },
     { col: 'specs_json', val: JSON.stringify(specs) },
     { col: 'sizes_json', val: JSON.stringify(sizes) },
+    { col: 'size_prices_json', val: Object.keys(sizePrices).length > 0 ? JSON.stringify(sizePrices) : null },
     { col: 'colors_json', val: JSON.stringify(colors) },
     { col: 'sku', val: sku },
     { col: 'video_url', val: videoUrl },
@@ -1685,6 +1712,10 @@ export async function updateProductInD1(
   const reviewsCount = existing.reviewsCount ?? 0;
   const specs = updates.specs !== undefined ? updates.specs : existing.specs;
   const sizes = updates.sizes !== undefined ? updates.sizes : existing.sizes;
+  const rawUpdateSizePrices = updates.sizePrices !== undefined
+    ? updates.sizePrices
+    : ((updates as any).size_prices !== undefined ? (updates as any).size_prices : existing.sizePrices);
+  const sizePrices = normalizeSizePrices(rawUpdateSizePrices, sizes);
   const colors = updates.colors !== undefined ? updates.colors : existing.colors;
   const sku = updates.sku !== undefined ? updates.sku : (existing.sku || null);
   const videoUrl = updates.videoUrl !== undefined ? (updates.videoUrl || null) : (existing.videoUrl || null);
@@ -1735,6 +1766,7 @@ export async function updateProductInD1(
     { col: 'reviews_count', val: reviewsCount },
     { col: 'specs_json', val: JSON.stringify(specs) },
     { col: 'sizes_json', val: JSON.stringify(sizes) },
+    { col: 'size_prices_json', val: Object.keys(sizePrices).length > 0 ? JSON.stringify(sizePrices) : null },
     { col: 'colors_json', val: JSON.stringify(colors) },
     { col: 'sku', val: sku },
     { col: 'video_url', val: videoUrl },
@@ -4518,7 +4550,7 @@ export async function insertOrder(
 
     aggregatedQtyByProdId.set(prodId, (aggregatedQtyByProdId.get(prodId) || 0) + rawQty);
 
-    const sellingPrice = Number(d1Product.price) || 0;
+    const sellingPrice = getProductSizePrice(d1Product, it?.selectedSize);
     const buyingPrice = Number(d1Product.buyingPrice) || 0;
     const itemRevenue = sellingPrice * rawQty;
     const itemCost = buyingPrice * rawQty;
@@ -4536,6 +4568,7 @@ export async function insertOrder(
       productGrossProfit: itemGrossProfit,
       product: {
         ...d1Product,
+        price: sellingPrice,
       },
     });
   }

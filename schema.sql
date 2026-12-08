@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS products (
   reviews_count INTEGER DEFAULT 0,
   specs_json TEXT DEFAULT '[]',
   sizes_json TEXT DEFAULT '[]',
+  size_prices_json TEXT,
   colors_json TEXT DEFAULT '[]',
   sku TEXT,
   video_url TEXT,

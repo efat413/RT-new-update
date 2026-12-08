@@ -130,6 +130,7 @@ import {
   AdminPermissions,
   UserRole,
 } from '../types';
+import { getProductSizePrice } from '../utils/productVariants';
 import {
   verifyPassword,
   hashPassword,
@@ -6988,7 +6989,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
             for (const oldIt of existing.items) {
               const oldPid = String(oldIt?.product?.id || (oldIt as any)?.productId || '').trim();
               if (oldPid && oldIt.sellingPriceSnapshot != null) {
-                existingItemPriceMap.set(oldPid, Number(oldIt.sellingPriceSnapshot));
+                const sizeKey = `${oldPid}::${String(oldIt.selectedSize || '').trim()}`;
+                existingItemPriceMap.set(sizeKey, Number(oldIt.sellingPriceSnapshot));
               }
             }
           }
@@ -7011,11 +7013,11 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
                 ? Math.round(Number(d1Prod.buyingPrice) * 100) / 100
                 : 0;
 
-            // Default selling price derives strictly from persisted product state in D1
-            // (or preserved prior order line snapshot if unchanged).
+            // Default selling price derives strictly from persisted product state in D1 (respecting selectedSize)
+            const resolvedCatalogPrice = getProductSizePrice(d1Prod, it.selectedSize);
             const catalogSellingPrice =
-              d1Prod.price != null && Number.isFinite(Number(d1Prod.price)) && Number(d1Prod.price) >= 0
-                ? Math.round(Number(d1Prod.price) * 100) / 100
+              Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0
+                ? Math.round(resolvedCatalogPrice * 100) / 100
                 : 0;
 
             // Check if client explicitly requests a custom selling price
@@ -7043,7 +7045,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
               }
 
               const normalizedClientPrice = Math.round(parsedClientPrice * 100) / 100;
-              const existingPreservedPrice = existingItemPriceMap.get(pid);
+              const existingPreservedPrice = existingItemPriceMap.get(`${pid}::${String(it.selectedSize || '').trim()}`);
 
               // If client supplied price differs from catalog price (and differs from preserved order item price)
               const isDifferentFromCatalog = normalizedClientPrice !== catalogSellingPrice;
@@ -7074,9 +7076,9 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
               } else {
                 unitSellingPrice = catalogSellingPrice;
               }
-            } else if (existingItemPriceMap.has(pid)) {
+            } else if (existingItemPriceMap.has(`${pid}::${String(it.selectedSize || '').trim()}`)) {
               // Maintain existing snapshot if not provided in updates
-              unitSellingPrice = existingItemPriceMap.get(pid)!;
+              unitSellingPrice = existingItemPriceMap.get(`${pid}::${String(it.selectedSize || '').trim()}`)!;
             }
 
             const itemLineTotal = Math.round(unitSellingPrice * qty * 100) / 100;

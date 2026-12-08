@@ -267,3 +267,109 @@ export const NUMERICAL_SIZE_PRESETS = {
     values: ['50ml', '100ml', '200ml', '250ml', '500ml'],
   },
 };
+
+/**
+ * Normalizes a size->price map (or JSON string) into clean finite non-negative numbers.
+ * If `allowedSizes` is provided, only keys present in `allowedSizes` (case-trimmed) are retained.
+ */
+export function normalizeSizePrices(
+  rawSizePrices: unknown,
+  allowedSizes?: string[]
+): Record<string, number> {
+  let parsedObj: unknown = rawSizePrices;
+  if (typeof parsedObj === 'string') {
+    const trimmed = parsedObj.trim();
+    if (!trimmed) return {};
+    try {
+      parsedObj = JSON.parse(trimmed);
+    } catch {
+      return {};
+    }
+  }
+
+  if (!parsedObj || typeof parsedObj !== 'object' || Array.isArray(parsedObj)) {
+    return {};
+  }
+
+  const allowedMap = Array.isArray(allowedSizes) && allowedSizes.length > 0
+    ? new Map(allowedSizes.map((s) => [String(s).trim().toLowerCase(), String(s).trim()]))
+    : null;
+
+  const result: Record<string, number> = {};
+  for (const [rawKey, rawVal] of Object.entries(parsedObj as Record<string, unknown>)) {
+    const cleanKey = String(rawKey || '').trim();
+    if (!cleanKey) continue;
+    if (rawVal === '' || rawVal === null || rawVal === undefined) continue;
+
+    const num = typeof rawVal === 'number' ? rawVal : Number(String(rawVal).trim());
+    if (!Number.isFinite(num) || num < 0) continue;
+
+    const canonicalKey = allowedMap ? allowedMap.get(cleanKey.toLowerCase()) : cleanKey;
+    if (!canonicalKey) continue;
+
+    result[canonicalKey] = Math.round(num * 100) / 100;
+  }
+
+  return result;
+}
+
+/**
+ * Resolves the effective unit selling price for a product and an optional selected size.
+ * Falls back to `product.price` when no size is selected or no size-specific price exists.
+ */
+export function getProductSizePrice(
+  product: { price?: number; sizePrices?: Record<string, number> } | null | undefined,
+  selectedSize?: string
+): number {
+  const basePrice = Math.max(0, Number(product?.price) || 0);
+  if (!selectedSize || !product?.sizePrices || typeof product.sizePrices !== 'object') {
+    return basePrice;
+  }
+
+  const direct = product.sizePrices[selectedSize];
+  if (typeof direct === 'number' && Number.isFinite(direct) && direct >= 0) {
+    return direct;
+  }
+
+  const cleanTarget = selectedSize.trim().toLowerCase();
+  for (const [k, v] of Object.entries(product.sizePrices)) {
+    if (k.trim().toLowerCase() === cleanTarget && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      return v;
+    }
+  }
+
+  return basePrice;
+}
+
+/**
+ * Computes the min/max price range across a product's configured sizes.
+ */
+export function getProductPriceRange(
+  product: { price?: number; sizes?: string[]; sizePrices?: Record<string, number> } | null | undefined
+): { min: number; max: number; hasVaryingPrices: boolean } {
+  const basePrice = Math.max(0, Number(product?.price) || 0);
+  const sizes = Array.isArray(product?.sizes) ? product.sizes : [];
+  const sizePrices = product?.sizePrices;
+
+  if (!sizePrices || typeof sizePrices !== 'object' || Object.keys(sizePrices).length === 0) {
+    return { min: basePrice, max: basePrice, hasVaryingPrices: false };
+  }
+
+  const candidatePrices =
+    sizes.length > 0
+      ? sizes.map((sz) => getProductSizePrice(product, sz))
+      : Object.values(sizePrices).filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+
+  if (candidatePrices.length === 0) {
+    return { min: basePrice, max: basePrice, hasVaryingPrices: false };
+  }
+
+  const min = Math.min(...candidatePrices);
+  const max = Math.max(...candidatePrices);
+  return {
+    min,
+    max,
+    hasVaryingPrices: max > min,
+  };
+}
+

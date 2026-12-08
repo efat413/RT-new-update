@@ -29,7 +29,7 @@ import { Product } from '../types';
 import { useStore } from '../context/StoreContext';
 import { FormattedDescription } from './FormattedDescription';
 import { ConfirmModal } from './ConfirmModal';
-import { parseColorOption } from '../utils/productVariants';
+import { parseColorOption, getProductSizePrice, getProductPriceRange } from '../utils/productVariants';
 import { getYouTubeThumbnailUrl } from '../utils/youtube';
 import { getResponsiveImageProps, getResponsiveImageUrl } from '../utils/responsiveImage';
 
@@ -226,9 +226,16 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product: propPro
     ? approvedReviews.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) / approvedReviews.length
     : (typeof product.rating === 'number' ? product.rating : 5.0);
 
+  const activePrice = getProductSizePrice(product, selectedSize);
+  const priceRange = getProductPriceRange(product);
+  const hasCustomSizePricing = Boolean(
+    product.sizePrices &&
+    Object.keys(product.sizePrices).length > 0
+  );
+
   const discountPercent =
-    product.originalPrice && product.originalPrice > product.price
-      ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
+    product.originalPrice && product.originalPrice > activePrice
+      ? Math.round(((product.originalPrice - activePrice) / product.originalPrice) * 100)
       : 0;
 
   const hasVideo = Boolean(product.videoUrl && product.videoUrl.trim());
@@ -647,9 +654,9 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product: propPro
             {/* Price & Discount Percentage */}
             <div className="flex items-center gap-2.5 flex-wrap mt-3.5">
               <span className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900">
-                ৳ {product.price.toLocaleString()}
+                ৳ {activePrice.toLocaleString()}
               </span>
-              {product.originalPrice && (
+              {product.originalPrice && product.originalPrice > activePrice && (
                 <span className="text-sm sm:text-base font-semibold text-slate-400 line-through">
                   ৳ {product.originalPrice.toLocaleString()}
                 </span>
@@ -657,6 +664,11 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product: propPro
               {discountPercent > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold tracking-wider text-white bg-rose-600 shadow-xs flex items-center gap-1">
                   {discountPercent}% OFF
+                </span>
+              )}
+              {selectedSize && priceRange.hasVaryingPrices && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+                  Size {selectedSize}
                 </span>
               )}
             </div>
@@ -678,27 +690,41 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product: propPro
                         Available Sizes:
                       </span>
                       <span className="text-xs font-extrabold text-rose-600">
-                        {selectedSize ? `Selected: ${selectedSize}` : 'Choose a size'}
+                        {selectedSize
+                          ? `Selected: ${selectedSize}${hasCustomSizePricing ? ` (৳${activePrice.toLocaleString()})` : ''}`
+                          : 'Choose a size'}
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {product.sizes.map((sz) => (
-                        <button
-                          key={sz}
-                          type="button"
-                          onClick={() => {
-                            setSelectedSize(sz);
-                            setValidationError(null);
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                            selectedSize === sz
-                              ? 'bg-slate-900 text-white shadow-xs scale-105 ring-2 ring-slate-900/20'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                          }`}
-                        >
-                          {sz}
-                        </button>
-                      ))}
+                      {product.sizes.map((sz) => {
+                        const szPrice = getProductSizePrice(product, sz);
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSize(sz);
+                              setValidationError(null);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                              selectedSize === sz
+                                ? 'bg-slate-900 text-white shadow-xs scale-105 ring-2 ring-slate-900/20'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            <span>{sz}</span>
+                            {hasCustomSizePricing && (
+                              <span
+                                className={`text-[10px] font-semibold ${
+                                  selectedSize === sz ? 'text-rose-300' : 'text-slate-500'
+                                }`}
+                              >
+                                ৳{szPrice.toLocaleString()}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -903,7 +929,12 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product: propPro
                             {rel.title}
                           </p>
                           <p className="text-[10px] font-semibold text-rose-600">
-                            ৳{rel.price.toLocaleString()}
+                            {(() => {
+                              const relRange = getProductPriceRange(rel);
+                              return relRange.hasVaryingPrices
+                                ? `৳${relRange.min.toLocaleString()}–৳${relRange.max.toLocaleString()}`
+                                : `৳${relRange.min.toLocaleString()}`;
+                            })()}
                           </p>
                         </a>
                       ))}

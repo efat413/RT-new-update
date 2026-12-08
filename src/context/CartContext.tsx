@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useMemo,
 import { CartItem, Product } from '../types';
 import { STORAGE_KEYS } from './storageKeys';
 import { trackSocialEvent } from '../utils/pixelTracking';
+import { getProductSizePrice } from '../utils/productVariants';
 
 export interface CartContextType {
   cart: CartItem[];
@@ -76,7 +77,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [cart]);
 
   const cartSubtotal = useMemo(() => {
-    return cart.reduce((total, item) => total + item.product.price * item.quantity, 0);
+    return cart.reduce((total, item) => {
+      const unitPrice = getProductSizePrice(item.product, item.selectedSize);
+      return total + unitPrice * item.quantity;
+    }, 0);
   }, [cart]);
 
   const addToCart = useCallback((
@@ -86,6 +90,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     selectedColor?: string,
     openDrawer: boolean = false
   ) => {
+    const resolvedUnitPrice = getProductSizePrice(product, selectedSize);
+
     setCart((prev) => {
       const existing = prev.find(
         (item) =>
@@ -95,14 +101,14 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
       if (existing) {
         const nextQty = Math.min(product.stock, existing.quantity + quantity);
-        if (nextQty === existing.quantity) {
+        if (nextQty === existing.quantity && existing.sellingPriceSnapshot === resolvedUnitPrice) {
           return prev;
         }
         return prev.map((item) =>
           item.product.id === product.id &&
           item.selectedSize === selectedSize &&
           item.selectedColor === selectedColor
-            ? { ...item, quantity: nextQty }
+            ? { ...item, product, quantity: nextQty, sellingPriceSnapshot: resolvedUnitPrice }
             : item
         );
       }
@@ -113,6 +119,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           quantity: Math.min(product.stock, quantity),
           selectedSize,
           selectedColor,
+          sellingPriceSnapshot: resolvedUnitPrice,
         },
       ];
     });
@@ -123,7 +130,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         content_name: product.title,
         content_ids: [product.id],
         content_type: 'product',
-        value: product.price * quantity,
+        value: resolvedUnitPrice * quantity,
         currency: 'BDT',
         quantity,
       });

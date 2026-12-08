@@ -60,6 +60,7 @@ import {
   testMetaConnection,
   syncMetaConversations,
 } from './src/server/facebookMessenger';
+import { normalizeSizePrices, getProductSizePrice } from './src/utils/productVariants';
 
 process.env.ADMIN_SECRET = process.env.ADMIN_SECRET || 'dev-secret-test-shared-999';
 process.env.COURIER_WEBHOOK_SECRET = process.env.COURIER_WEBHOOK_SECRET || 'dev-courier-webhook-secret-999';
@@ -2989,6 +2990,9 @@ function localApiDevPlugin(): Plugin {
                 finalSlug = `${initialSlug}-${slugCounter}`;
               }
 
+              const normalizedSizes = Array.isArray(product.sizes) ? product.sizes : [];
+              const normalizedSizePrices = normalizeSizePrices(product.sizePrices ?? product.size_prices, normalizedSizes);
+
               const newProd = {
                 id: product.id || `prod-${Date.now()}`,
                 slug: finalSlug,
@@ -3005,7 +3009,8 @@ function localApiDevPlugin(): Plugin {
                 rating: 5.0,
                 reviewsCount: 0,
                 specs: product.specs || [],
-                sizes: product.sizes || [],
+                sizes: normalizedSizes,
+                sizePrices: Object.keys(normalizedSizePrices).length > 0 ? normalizedSizePrices : undefined,
                 colors: product.colors || [],
                 sku: product.sku || undefined,
                 videoUrl: product.videoUrl || product.youtubeUrl || undefined,
@@ -3214,6 +3219,18 @@ function localApiDevPlugin(): Plugin {
                     slug: oldSlug,
                     createdAt: new Date().toISOString(),
                   });
+                }
+
+                const effectiveSizes = Array.isArray(updates.sizes) ? updates.sizes : devProducts[idx].sizes;
+                if (updates.sizePrices !== undefined || updates.size_prices !== undefined) {
+                  const normalizedSizePrices = normalizeSizePrices(
+                    updates.sizePrices !== undefined ? updates.sizePrices : updates.size_prices,
+                    effectiveSizes
+                  );
+                  updates.sizePrices = Object.keys(normalizedSizePrices).length > 0 ? normalizedSizePrices : undefined;
+                } else if (updates.sizes !== undefined && devProducts[idx].sizePrices) {
+                  const filteredSizePrices = normalizeSizePrices(devProducts[idx].sizePrices, effectiveSizes);
+                  updates.sizePrices = Object.keys(filteredSizePrices).length > 0 ? filteredSizePrices : undefined;
                 }
 
                 devProducts[idx] = { ...devProducts[idx], ...updates };
@@ -4787,7 +4804,9 @@ function localApiDevPlugin(): Plugin {
                 const prod = devProducts.find((p) => p.id === prodId);
                 const qty = Number(it.quantity) || 1;
                 const buyingPrice = prod?.buyingPrice != null ? Number(prod.buyingPrice) : Math.round((Number(prod?.price || it.product?.price || it.price || 0) * 0.6));
-                const sellingPrice = Number(prod?.price || it.product?.price || it.price || 0);
+                const sellingPrice = prod
+                  ? getProductSizePrice(prod, it.selectedSize)
+                  : Number(it.product?.price || it.price || 0);
                 const itemCost = buyingPrice * qty;
                 const itemRev = sellingPrice * qty;
                 const itemGrossProfit = itemRev - itemCost;
@@ -4799,7 +4818,7 @@ function localApiDevPlugin(): Plugin {
                   sellingPriceSnapshot: sellingPrice,
                   productCost: itemCost,
                   productGrossProfit: itemGrossProfit,
-                  product: prod ? { ...prod, buyingPrice: undefined, unitProfit: undefined } : (it.product || { id: prodId, title: it.title, price: sellingPrice }),
+                  product: prod ? { ...prod, price: sellingPrice, buyingPrice: undefined, unitProfit: undefined } : (it.product || { id: prodId, title: it.title, price: sellingPrice }),
                 };
               });
 
@@ -5394,7 +5413,7 @@ function localApiDevPlugin(): Plugin {
                   const rawSellingPrice =
                     it.sellingPriceSnapshot != null && !isNaN(Number(it.sellingPriceSnapshot))
                       ? Number(it.sellingPriceSnapshot)
-                      : Number(devProd.price || 0);
+                      : getProductSizePrice(devProd, it.selectedSize);
 
                   if (typeof rawSellingPrice !== 'number' || isNaN(rawSellingPrice) || rawSellingPrice < 0) {
                     res.statusCode = 400;

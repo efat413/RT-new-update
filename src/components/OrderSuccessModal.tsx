@@ -285,7 +285,7 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({ order: ini
                     </div>
                   </div>
                   <span className="font-bold text-slate-700">
-                    ৳ {(item.product.price * item.quantity).toLocaleString()}
+                    ৳ {((Number(item.sellingPriceSnapshot ?? item.product.price) || 0) * item.quantity).toLocaleString()}
                   </span>
                 </div>
               ))}

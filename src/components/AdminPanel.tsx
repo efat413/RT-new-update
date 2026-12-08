@@ -89,6 +89,8 @@ import {
   parseColorOption,
   formatColorOption,
   POPULAR_COLOR_PALETTES,
+  getProductSizePrice,
+  getProductPriceRange,
 } from '../utils/productVariants';
 import { useStore } from '../context/StoreContext';
 import {
@@ -599,6 +601,7 @@ const AdminPanelContent: React.FC = () => {
 
   // Custom Product Sizes & Colors states
   const [prodSizes, setProdSizes] = useState<string[]>([]);
+  const [prodSizePrices, setProdSizePrices] = useState<Record<string, string>>({});
   const [newSizeInput, setNewSizeInput] = useState('');
   const [numericSizeVal, setNumericSizeVal] = useState('');
   const [numericSizeUnit, setNumericSizeUnit] = useState<string>('none');
@@ -1476,6 +1479,7 @@ const AdminPanelContent: React.FC = () => {
     setProdFeatured(false);
     setProdVideoUrl('');
     setProdSizes([]);
+    setProdSizePrices({});
     setNewSizeInput('');
     setNumericSizeVal('');
     setNumericSizeUnit('none');
@@ -1547,6 +1551,15 @@ const AdminPanelContent: React.FC = () => {
     setProdFeatured(product.featured);
     setProdVideoUrl(product.videoUrl || '');
     setProdSizes(product.sizes ? [...product.sizes] : []);
+    const initialSizePrices: Record<string, string> = {};
+    if (product.sizePrices && typeof product.sizePrices === 'object') {
+      for (const [szKey, szPriceVal] of Object.entries(product.sizePrices)) {
+        if (typeof szPriceVal === 'number' && Number.isFinite(szPriceVal) && szPriceVal >= 0) {
+          initialSizePrices[szKey] = String(szPriceVal);
+        }
+      }
+    }
+    setProdSizePrices(initialSizePrices);
     setNewSizeInput('');
     setNumericSizeVal('');
     setNumericSizeUnit('none');
@@ -1706,6 +1719,19 @@ const AdminPanelContent: React.FC = () => {
       return;
     }
 
+    const parsedSizePrices: Record<string, number> = {};
+    for (const sz of prodSizes) {
+      const rawPriceStr = prodSizePrices[sz];
+      if (rawPriceStr !== undefined && rawPriceStr.trim() !== '') {
+        const parsedSzPrice = Number(rawPriceStr.trim());
+        if (!Number.isFinite(parsedSzPrice) || parsedSzPrice < 0) {
+          setProductFormError(`Please enter a valid price for size "${sz}".`);
+          return;
+        }
+        parsedSizePrices[sz] = Math.round(parsedSzPrice * 100) / 100;
+      }
+    }
+
     setProductFormError(null);
     setIsSavingProduct(true);
 
@@ -1755,6 +1781,7 @@ const AdminPanelContent: React.FC = () => {
           rating: editingProduct.rating ?? 5.0,
           reviewsCount: editingProduct.reviewsCount ?? 0,
           sizes: prodSizes.length > 0 ? prodSizes : undefined,
+          sizePrices: prodSizes.length > 0 ? parsedSizePrices : {},
           colors: prodColors.length > 0 ? prodColors : undefined,
           videoUrl: prodVideoUrl.trim(),
         });
@@ -1780,6 +1807,10 @@ const AdminPanelContent: React.FC = () => {
           reviewsCount: 0,
           specs: ['Standard 1-year authentic warranty', 'Verified Bangladeshi import'],
           sizes: prodSizes.length > 0 ? prodSizes : undefined,
+          sizePrices:
+            prodSizes.length > 0 && Object.keys(parsedSizePrices).length > 0
+              ? parsedSizePrices
+              : undefined,
           colors: prodColors.length > 0 ? prodColors : undefined,
           videoUrl: prodVideoUrl.trim() || undefined,
         });
@@ -2080,7 +2111,9 @@ const AdminPanelContent: React.FC = () => {
     const item = editOrderItems[index];
     if (!item) return;
     const published = products.find((p) => p.id === item.product?.id);
-    const catalogPrice = published ? published.price : Number(item.product?.price || 0);
+    const catalogPrice = published
+      ? getProductSizePrice(published, item.selectedSize)
+      : Number(item.product?.price || 0);
     handleUpdateOrderItemPrice(index, catalogPrice);
   };
 
@@ -2100,14 +2133,34 @@ const AdminPanelContent: React.FC = () => {
   };
 
   const handleUpdateOrderItemSize = (index: number, newSize: string) => {
+    const trimmedSize = newSize.trim() || undefined;
     const nextItems = editOrderItems.map((item, i) => {
       if (i !== index) return item;
+      const published = products.find((p) => p.id === item.product?.id);
+      const hasSizePrices = Boolean(
+        published?.sizePrices && Object.keys(published.sizePrices).length > 0
+      );
+      if (hasSizePrices && published) {
+        const sizeUnitPrice = getProductSizePrice(published, trimmedSize);
+        return {
+          ...item,
+          selectedSize: trimmedSize,
+          product: {
+            ...item.product,
+            price: sizeUnitPrice,
+          },
+          sellingPriceSnapshot: sizeUnitPrice,
+        };
+      }
       return {
         ...item,
-        selectedSize: newSize.trim() || undefined,
+        selectedSize: trimmedSize,
       };
     });
     setEditOrderItems(nextItems);
+    const subtotal = getEditOrderSubtotal(nextItems);
+    const discount = editingOrder?.discountAmount || 0;
+    setEditTotalAmount(Math.max(0, subtotal + editDeliveryFee - discount));
   };
 
   const handleUpdateOrderItemColor = (index: number, newColor: string) => {
@@ -2138,7 +2191,11 @@ const AdminPanelContent: React.FC = () => {
     const pub = products.find((p) => p.id === selectedAddProductId);
     if (!pub) return;
 
-    const existingIdx = editOrderItems.findIndex((it) => it.product?.id === pub.id);
+    const defaultSize = pub.sizes?.[0];
+    const resolvedPrice = getProductSizePrice(pub, defaultSize);
+    const existingIdx = editOrderItems.findIndex(
+      (it) => it.product?.id === pub.id && it.selectedSize === defaultSize
+    );
     let nextItems: any[];
     if (existingIdx >= 0) {
       nextItems = editOrderItems.map((it, idx) =>
@@ -2146,11 +2203,11 @@ const AdminPanelContent: React.FC = () => {
       );
     } else {
       const newItem = {
-        product: { ...pub },
+        product: { ...pub, price: resolvedPrice },
         quantity: 1,
-        selectedSize: pub.sizes?.[0],
+        selectedSize: defaultSize,
         selectedColor: pub.colors?.[0],
-        sellingPriceSnapshot: pub.price,
+        sellingPriceSnapshot: resolvedPrice,
         buyingPriceSnapshot: pub.buyingPrice,
       };
       nextItems = [...editOrderItems, newItem];
@@ -5047,16 +5104,23 @@ const AdminPanelContent: React.FC = () => {
                           <h4 className="font-bold text-sm text-slate-800 line-clamp-1">
                             {product.title}
                           </h4>
-                          <div className="flex items-baseline gap-2 pt-1">
-                            <span className="text-base font-bold font-display text-slate-900">
-                              ৳ {product.price.toLocaleString()}
-                            </span>
-                            {product.originalPrice && (
-                              <span className="text-xs text-slate-400 line-through">
-                                ৳ {product.originalPrice.toLocaleString()}
-                              </span>
-                            )}
-                          </div>
+                          {(() => {
+                            const priceRange = getProductPriceRange(product);
+                            return (
+                              <div className="flex items-baseline gap-2 pt-1 flex-wrap">
+                                <span className="text-base font-bold font-display text-slate-900">
+                                  {priceRange.hasVaryingPrices
+                                    ? `৳ ${priceRange.min.toLocaleString()} – ৳ ${priceRange.max.toLocaleString()}`
+                                    : `৳ ${priceRange.min.toLocaleString()}`}
+                                </span>
+                                {product.originalPrice && product.originalPrice > priceRange.min && (
+                                  <span className="text-xs text-slate-400 line-through">
+                                    ৳ {product.originalPrice.toLocaleString()}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {/* Product Variants (Sizes & Colors) preview */}
                           {((product.sizes && product.sizes.length > 0) || (product.colors && product.colors.length > 0)) && (
@@ -5064,11 +5128,15 @@ const AdminPanelContent: React.FC = () => {
                               {product.sizes && product.sizes.length > 0 && (
                                 <div className="flex items-center gap-1 flex-wrap">
                                   <span className="text-[10px] text-slate-400 font-bold">Sizes:</span>
-                                  {product.sizes.slice(0, 3).map((sz, sIdx) => (
-                                    <span key={sIdx} className="px-1.5 py-0.2 bg-slate-100 rounded text-[10px] font-bold text-slate-700">
-                                      {sz}
-                                    </span>
-                                  ))}
+                                  {product.sizes.slice(0, 3).map((sz, sIdx) => {
+                                    const customSzPrice = product.sizePrices?.[sz];
+                                    return (
+                                      <span key={sIdx} className="px-1.5 py-0.2 bg-slate-100 rounded text-[10px] font-bold text-slate-700">
+                                        {sz}
+                                        {customSzPrice != null ? ` (৳${customSzPrice.toLocaleString()})` : ''}
+                                      </span>
+                                    );
+                                  })}
                                   {product.sizes.length > 3 && (
                                     <span className="text-[10px] text-slate-400 font-bold">+{product.sizes.length - 3}</span>
                                   )}
@@ -9059,7 +9127,10 @@ const AdminPanelContent: React.FC = () => {
                       {prodSizes.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setProdSizes([])}
+                          onClick={() => {
+                            setProdSizes([]);
+                            setProdSizePrices({});
+                          }}
                           className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
                         >
                           Clear all sizes
@@ -9316,25 +9387,94 @@ const AdminPanelContent: React.FC = () => {
                       </button>
                     </div>
 
-                    {/* Current Added Sizes Chips */}
+                    {/* Added Sizes & Individual Per-Size Pricing Table */}
                     {prodSizes.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {prodSizes.map((sz, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-2xs"
-                          >
-                            <span>{sz}</span>
+                      <div className="p-3 bg-white border border-slate-200 rounded-xl space-y-2.5 shadow-2xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                          <div>
+                            <span className="text-[11px] font-bold text-slate-800 block">
+                              Set Individual Price for Each Size (Optional)
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              Leave blank to use the base selling price (৳{Number(prodPrice || 0).toLocaleString()})
+                            </span>
+                          </div>
+                          {Object.keys(prodSizePrices).length > 0 && (
                             <button
                               type="button"
-                              onClick={() => setProdSizes((prev) => prev.filter((_, i) => i !== idx))}
-                              className="text-slate-300 hover:text-white cursor-pointer"
-                              title={`Remove size ${sz}`}
+                              onClick={() => setProdSizePrices({})}
+                              className="text-[10px] font-bold text-slate-500 hover:text-rose-600 underline cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              Reset all to base price
                             </button>
-                          </span>
-                        ))}
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {prodSizes.map((sz, idx) => {
+                            const rawCustom = prodSizePrices[sz] ?? '';
+                            const hasCustom = rawCustom.trim() !== '' && !isNaN(Number(rawCustom));
+                            return (
+                              <div
+                                key={sz}
+                                className={`flex items-center gap-2 p-2 rounded-xl border transition-colors ${
+                                  hasCustom
+                                    ? 'bg-rose-50/50 border-rose-200'
+                                    : 'bg-slate-50 border-slate-200'
+                                }`}
+                              >
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0 min-w-[44px] text-center">
+                                  {sz}
+                                </span>
+                                <div className="relative flex-1 min-w-0">
+                                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">
+                                    ৳
+                                  </span>
+                                  <input
+                                    id={`product-size-price-${idx}`}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    inputMode="numeric"
+                                    value={rawCustom}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setProdSizePrices((prev) => {
+                                        const next = { ...prev };
+                                        if (val === '') {
+                                          delete next[sz];
+                                        } else {
+                                          next[sz] = val;
+                                        }
+                                        return next;
+                                      });
+                                    }}
+                                    placeholder={`Base: ${prodPrice || 0}`}
+                                    aria-label={`Price for size ${sz}`}
+                                    className="w-full pl-6 pr-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:ring-2 focus:ring-rose-500 focus:border-rose-500"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProdSizes((prev) => prev.filter((_, i) => i !== idx));
+                                    setProdSizePrices((prev) => {
+                                      if (!(sz in prev)) return prev;
+                                      const next = { ...prev };
+                                      delete next[sz];
+                                      return next;
+                                    });
+                                  }}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-100/70 transition-colors cursor-pointer shrink-0"
+                                  title={`Remove size ${sz}`}
+                                  aria-label={`Remove size ${sz}`}
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     ) : (
                       <p className="text-[11px] text-slate-400 italic">
@@ -9944,7 +10084,9 @@ const AdminPanelContent: React.FC = () => {
                 <div className="space-y-3">
                   {editOrderItems.map((item, idx) => {
                     const publishedProd = products.find((p) => p.id === item.product?.id);
-                    const catalogPrice = publishedProd ? publishedProd.price : Number(item.product?.price || 0);
+                    const catalogPrice = publishedProd
+                      ? getProductSizePrice(publishedProd, item.selectedSize)
+                      : Number(item.product?.price || 0);
                     const orderUnitPrice = Number(item.product?.price || 0);
                     const delta = orderUnitPrice - catalogPrice;
                     const itemTotal = orderUnitPrice * Number(item.quantity || 1);

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { getResponsiveImageUrl } from '../utils/responsiveImage';
+import { getProductPriceRange } from '../utils/productVariants';
 
 export const WishlistDrawer: React.FC = () => {
   const {
@@ -132,10 +133,11 @@ export const WishlistDrawer: React.FC = () => {
               {wishlistProducts.map((product) => {
                 const isOutOfStock = product.stock <= 0;
                 const cat = categories.find((c) => c.id === product.categoryId);
+                const priceRange = getProductPriceRange(product);
                 const discount =
-                  product.originalPrice && product.originalPrice > product.price
+                  product.originalPrice && product.originalPrice > priceRange.min
                     ? Math.round(
-                        ((product.originalPrice - product.price) / product.originalPrice) * 100
+                        ((product.originalPrice - priceRange.min) / product.originalPrice) * 100
                       )
                     : 0;
 
@@ -187,9 +189,11 @@ export const WishlistDrawer: React.FC = () => {
 
                       <div className="flex items-baseline gap-2">
                         <span className="font-extrabold text-slate-900 text-xs sm:text-sm">
-                          ৳ {product.price.toLocaleString()} BDT
+                          {priceRange.hasVaryingPrices
+                            ? `৳ ${priceRange.min.toLocaleString()} – ৳ ${priceRange.max.toLocaleString()} BDT`
+                            : `৳ ${priceRange.min.toLocaleString()} BDT`}
                         </span>
-                        {product.originalPrice && product.originalPrice > product.price && (
+                        {product.originalPrice && product.originalPrice > priceRange.min && (
                           <span className="text-[11px] text-slate-400 line-through">
                             ৳ {product.originalPrice.toLocaleString()}
                           </span>

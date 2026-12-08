@@ -139,6 +139,7 @@ export interface ProductRow {
   reviews_count: number;
   specs_json: string | null;
   sizes_json: string | null;
+  size_prices_json?: string | null;
   colors_json: string | null;
   sku: string | null;
   video_url: string | null;
