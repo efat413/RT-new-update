@@ -131,6 +131,7 @@ function localApiDevPlugin(): Plugin {
   let devFacebookCampaignQueue: any[] = [];
   let devFacebookRecipients: any[] = [];
   let devFacebookTemplates: any[] = [];
+  let devFacebookSentMemory = new Map<string, { psid: string; recipientId?: string; recipientName?: string; pageId?: string; campaignId?: string; sentAt: string }>();
   let devBlockedIps: any[] = [];
   const generateInitialDevAuditLogs = (): any[] => {
     const actions = [
@@ -7635,19 +7636,34 @@ function localApiDevPlugin(): Plugin {
               return res.end(JSON.stringify({ success: false, error: 'Name and recipients are required.' }));
             }
 
-            const rawMin = Number(body.minDelay) || 2.0;
-            const rawMax = Number(body.maxDelay) || 3.0;
-            const minDelay = Math.max(0.5, Math.min(rawMin, rawMax));
+            const parseDevDelay = (val: any, fallback: number): number => {
+              if (val === null || val === undefined || val === '') return fallback;
+              const n = Number(val);
+              return Number.isFinite(n) ? n : fallback;
+            };
+            const rawMin = parseDevDelay(body.minDelay, 2.0);
+            const rawMax = parseDevDelay(body.maxDelay, 3.0);
+            const minDelay = Math.max(0, Math.min(rawMin, rawMax));
             const maxDelay = Math.min(60, Math.max(minDelay, rawMax));
             const campaignId = `fbc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
             // Deduplicate recipients by ID
             const seenIds = new Set<string>();
-            const uniqueRecipients = body.recipients.filter((r: any) => {
+            let uniqueRecipients = body.recipients.filter((r: any) => {
               if (!r.id || seenIds.has(r.id)) return false;
               seenIds.add(r.id);
               return true;
             });
+
+            let skippedFromMemoryCount = 0;
+            if (Boolean(body.skipAlreadySent) && devFacebookSentMemory.size > 0) {
+              const beforeLen = uniqueRecipients.length;
+              uniqueRecipients = uniqueRecipients.filter((r: any) => {
+                const cleanPsid = r.psid ? String(r.psid).trim() : '';
+                return !cleanPsid || !devFacebookSentMemory.has(cleanPsid);
+              });
+              skippedFromMemoryCount = beforeLen - uniqueRecipients.length;
+            }
 
             const newCampaign = {
               id: campaignId,
@@ -7700,7 +7716,12 @@ function localApiDevPlugin(): Plugin {
 
             res.statusCode = 201;
             res.setHeader('Content-Type', 'application/json');
-            return res.end(JSON.stringify({ success: true, campaign: newCampaign, queuedCount: uniqueRecipients.length }));
+            return res.end(JSON.stringify({
+              success: true,
+              campaign: newCampaign,
+              queuedCount: uniqueRecipients.length,
+              skippedFromMemoryCount,
+            }));
           });
         }
 
@@ -7779,8 +7800,16 @@ function localApiDevPlugin(): Plugin {
               res.statusCode = 404;
               return res.end(JSON.stringify({ success: false, error: 'Campaign not found' }));
             }
-            const cleanMin = Math.max(0.5, Math.min(Number(body?.minDelay) || 2.0, Number(body?.maxDelay) || 3.0));
-            const cleanMax = Math.min(60, Math.max(cleanMin, Number(body?.maxDelay) || 3.0));
+            const parsedMin =
+              body?.minDelay !== undefined && body?.minDelay !== null && body?.minDelay !== '' && Number.isFinite(Number(body.minDelay))
+                ? Number(body.minDelay)
+                : 2.0;
+            const parsedMax =
+              body?.maxDelay !== undefined && body?.maxDelay !== null && body?.maxDelay !== '' && Number.isFinite(Number(body.maxDelay))
+                ? Number(body.maxDelay)
+                : 3.0;
+            const cleanMin = Math.max(0, Math.min(parsedMin, parsedMax));
+            const cleanMax = Math.min(60, Math.max(cleanMin, parsedMax));
             camp.minDelay = cleanMin;
             camp.maxDelay = cleanMax;
             camp.updatedAt = new Date().toISOString();
@@ -7819,8 +7848,8 @@ function localApiDevPlugin(): Plugin {
           }
 
           nextItem.status = 'processing';
-          const minD = Math.max(0.5, Number(camp.minDelay) || 2.0);
-          const maxD = Math.max(minD, Number(camp.maxDelay) || 3.0);
+          const minD = Math.max(0, camp.minDelay !== undefined && camp.minDelay !== null && Number.isFinite(Number(camp.minDelay)) ? Number(camp.minDelay) : 2.0);
+          const maxD = Math.max(minD, camp.maxDelay !== undefined && camp.maxDelay !== null && Number.isFinite(Number(camp.maxDelay)) ? Number(camp.maxDelay) : 3.0);
           const freshDelaySeconds = Math.round((minD + Math.random() * (maxD - minD)) * 100) / 100;
           nextItem.delayUsedSeconds = freshDelaySeconds;
           nextItem.processedAt = new Date().toISOString();
@@ -7841,6 +7870,16 @@ function localApiDevPlugin(): Plugin {
             nextItem.metaMessageId = `dev_mid_${Math.random().toString(36).slice(2, 12)}`;
             camp.acceptedCount++;
             camp.remainingCount = Math.max(0, camp.remainingCount - 1);
+
+            const cleanPsid = String(nextItem.psid).trim();
+            devFacebookSentMemory.set(cleanPsid, {
+              psid: cleanPsid,
+              recipientId: nextItem.recipientId,
+              recipientName: nextItem.recipientName,
+              pageId: process.env.FB_PAGE_ID || undefined,
+              campaignId: camp.id,
+              sentAt: new Date().toISOString(),
+            });
           }
 
           const isCompleted = camp.remainingCount <= 0;
@@ -7874,6 +7913,40 @@ function localApiDevPlugin(): Plugin {
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');
           return res.end(JSON.stringify({ success: true, campaign: camp, queue }));
+        }
+
+        if (url.pathname === '/api/admin/facebook/memory' && req.method === 'GET') {
+          const authResult = requireDevAuth(req);
+          if (authResult.error) return sendDevError(res, authResult.error);
+          const pageId = url.searchParams.get('pageId') || process.env.FB_PAGE_ID;
+          const entries = Array.from(devFacebookSentMemory.values()).filter(
+            (e) => !pageId || !e.pageId || e.pageId === pageId
+          );
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify({
+            success: true,
+            totalSaved: entries.length,
+            sentPsids: entries.map((e) => e.psid),
+            entries,
+          }));
+        }
+
+        if (
+          (url.pathname === '/api/admin/facebook/memory/reset' && req.method === 'POST') ||
+          (url.pathname === '/api/admin/facebook/memory' && req.method === 'DELETE')
+        ) {
+          const authResult = requireDevAuth(req);
+          if (authResult.error) return sendDevError(res, authResult.error);
+          const clearedCount = devFacebookSentMemory.size;
+          devFacebookSentMemory.clear();
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify({
+            success: true,
+            clearedCount,
+            totalSaved: 0,
+          }));
         }
 
         if (url.pathname === '/api/admin/facebook/recipients' && req.method === 'GET') {

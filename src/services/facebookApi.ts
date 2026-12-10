@@ -101,6 +101,8 @@ export async function createFacebookCampaign(payload: {
   messageTemplate: string;
   minDelay?: number;
   maxDelay?: number;
+  skipAlreadySent?: boolean;
+  pageId?: string;
   recipients: Array<{
     id: string;
     name: string;
@@ -111,7 +113,13 @@ export async function createFacebookCampaign(payload: {
     orderNumber?: string;
     personalizedText?: string;
   }>;
-}): Promise<{ success: boolean; campaign?: any; queuedCount?: number; error?: string }> {
+}): Promise<{
+  success: boolean;
+  campaign?: any;
+  queuedCount?: number;
+  skippedFromMemoryCount?: number;
+  error?: string;
+}> {
   try {
     const token = getAuthToken();
     const res = await fetch('/api/admin/facebook/campaigns', {
@@ -456,6 +464,68 @@ export async function deleteFacebookTemplate(
     return data;
   } catch (err: any) {
     return { success: false, error: err.message || 'Network error deleting message template.' };
+  }
+}
+
+export interface FacebookBroadcastMemoryEntry {
+  psid: string;
+  recipientId?: string;
+  recipientName?: string;
+  pageId?: string;
+  campaignId?: string;
+  sentAt: string;
+}
+
+export async function fetchFacebookBroadcastMemory(
+  pageId?: string
+): Promise<{
+  success: boolean;
+  totalSaved?: number;
+  sentPsids?: string[];
+  entries?: FacebookBroadcastMemoryEntry[];
+  error?: string;
+}> {
+  try {
+    const token = getAuthToken();
+    const qs = pageId ? `?pageId=${encodeURIComponent(pageId)}` : '';
+    const res = await fetch(`/api/admin/facebook/memory${qs}`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      credentials: 'include',
+    });
+    const data = await res.json().catch(() => ({}));
+    return data;
+  } catch (err: any) {
+    return { success: false, error: err.message || 'Network error fetching broadcast memory.' };
+  }
+}
+
+export async function resetFacebookBroadcastMemory(
+  pageId?: string
+): Promise<{
+  success: boolean;
+  clearedCount?: number;
+  totalSaved?: number;
+  error?: string;
+}> {
+  try {
+    const token = getAuthToken();
+    const res = await fetch('/api/admin/facebook/memory/reset', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ pageId: pageId || undefined }),
+      credentials: 'include',
+    });
+    const data = await res.json().catch(() => ({}));
+    return data;
+  } catch (err: any) {
+    return { success: false, error: err.message || 'Network error resetting broadcast memory.' };
   }
 }
 

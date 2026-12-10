@@ -5712,6 +5712,120 @@ export async function ensureFacebookCampaignSchema(db: D1Database): Promise<void
   }
 }
 
+function parseFacebookDelay(val: any, fallback: number): number {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export interface FacebookBroadcastMemoryEntry {
+  psid: string;
+  recipientId?: string;
+  recipientName?: string;
+  pageId?: string;
+  campaignId?: string;
+  sentAt: string;
+}
+
+export async function ensureFacebookBroadcastMemorySchema(db: D1Database): Promise<void> {
+  if (!db || typeof db.prepare !== 'function') return;
+  try {
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS fb_broadcast_memory (
+        psid TEXT PRIMARY KEY,
+        recipient_id TEXT,
+        recipient_name TEXT,
+        page_id TEXT,
+        campaign_id TEXT,
+        sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `).run();
+    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_fb_broadcast_memory_sent_at ON fb_broadcast_memory(sent_at)`).run();
+    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_fb_broadcast_memory_page_id ON fb_broadcast_memory(page_id)`).run();
+  } catch (err) {
+    console.warn('[D1 ensureFacebookBroadcastMemorySchema notice]:', err);
+  }
+}
+
+export async function getFacebookBroadcastMemoryFromD1(
+  db: D1Database,
+  pageId?: string
+): Promise<{ totalSaved: number; entries: FacebookBroadcastMemoryEntry[] }> {
+  if (!db || typeof db.prepare !== 'function') {
+    return { totalSaved: 0, entries: [] };
+  }
+  await ensureFacebookBroadcastMemorySchema(db);
+  try {
+    const cleanPageId = pageId ? String(pageId).trim() : '';
+    const prep = cleanPageId
+      ? db.prepare(`SELECT * FROM fb_broadcast_memory WHERE page_id = ? OR page_id IS NULL OR page_id = '' ORDER BY sent_at DESC LIMIT 2000`).bind(cleanPageId)
+      : db.prepare(`SELECT * FROM fb_broadcast_memory ORDER BY sent_at DESC LIMIT 2000`);
+    const res = await prep.all<any>();
+    const entries: FacebookBroadcastMemoryEntry[] = (res?.results || []).map((row: any) => ({
+      psid: String(row.psid),
+      recipientId: row.recipient_id || undefined,
+      recipientName: row.recipient_name || undefined,
+      pageId: row.page_id || undefined,
+      campaignId: row.campaign_id || undefined,
+      sentAt: row.sent_at || new Date().toISOString(),
+    }));
+    return { totalSaved: entries.length, entries };
+  } catch (err) {
+    console.warn('[D1 getFacebookBroadcastMemoryFromD1 notice]:', err);
+    return { totalSaved: 0, entries: [] };
+  }
+}
+
+export async function recordFacebookBroadcastMemoryInD1(
+  db: D1Database,
+  entry: {
+    psid: string;
+    recipientId?: string;
+    recipientName?: string;
+    pageId?: string;
+    campaignId?: string;
+  }
+): Promise<void> {
+  const cleanPsid = String(entry.psid || '').trim();
+  if (!cleanPsid || !db || typeof db.prepare !== 'function') return;
+  await ensureFacebookBroadcastMemorySchema(db);
+  try {
+    await db.prepare(`
+      INSERT OR REPLACE INTO fb_broadcast_memory (
+        psid, recipient_id, recipient_name, page_id, campaign_id, sent_at
+      ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    `).bind(
+      cleanPsid,
+      entry.recipientId || null,
+      entry.recipientName || null,
+      entry.pageId || null,
+      entry.campaignId || null
+    ).run();
+  } catch (err) {
+    console.warn('[D1 recordFacebookBroadcastMemoryInD1 notice]:', err);
+  }
+}
+
+export async function resetFacebookBroadcastMemoryInD1(
+  db: D1Database,
+  pageId?: string
+): Promise<{ clearedCount: number }> {
+  if (!db || typeof db.prepare !== 'function') {
+    return { clearedCount: 0 };
+  }
+  await ensureFacebookBroadcastMemorySchema(db);
+  try {
+    const cleanPageId = pageId ? String(pageId).trim() : '';
+    const res = cleanPageId
+      ? await db.prepare(`DELETE FROM fb_broadcast_memory WHERE page_id = ? OR page_id IS NULL OR page_id = ''`).bind(cleanPageId).run()
+      : await db.prepare(`DELETE FROM fb_broadcast_memory`).run();
+    return { clearedCount: Number(res?.meta?.changes) || 0 };
+  } catch (err) {
+    console.warn('[D1 resetFacebookBroadcastMemoryInD1 notice]:', err);
+    return { clearedCount: 0 };
+  }
+}
+
 export function rowToFacebookCampaign(row: any): FacebookCampaign {
   return {
     id: row.id,
@@ -5720,8 +5834,8 @@ export function rowToFacebookCampaign(row: any): FacebookCampaign {
     tag: row.tag,
     messageTemplate: row.message_template,
     status: row.status,
-    minDelay: Number(row.min_delay) || 2.0,
-    maxDelay: Number(row.max_delay) || 3.0,
+    minDelay: parseFacebookDelay(row.min_delay, 2.0),
+    maxDelay: parseFacebookDelay(row.max_delay, 3.0),
     totalQueued: Number(row.total_queued) || 0,
     acceptedCount: Number(row.accepted_count) || 0,
     deliveredCount: Number(row.delivered_count) || 0,
@@ -5772,6 +5886,8 @@ export async function createFacebookCampaignInD1(
     minDelay?: number;
     maxDelay?: number;
     createdBy?: string;
+    skipAlreadySent?: boolean;
+    pageId?: string;
   },
   recipients: Array<{
     id: string;
@@ -5784,11 +5900,11 @@ export async function createFacebookCampaignInD1(
     orderNumber?: string;
     personalizedText?: string;
   }>
-): Promise<{ campaign: FacebookCampaign; queuedCount: number }> {
+): Promise<{ campaign: FacebookCampaign; queuedCount: number; skippedFromMemoryCount?: number }> {
   if (!db || typeof db.prepare !== 'function') {
-    const rawMin = Number(campaign.minDelay) || 2.0;
-    const rawMax = Number(campaign.maxDelay) || 3.0;
-    const minDelay = Math.max(0.5, Math.min(rawMin, rawMax));
+    const rawMin = parseFacebookDelay(campaign.minDelay, 2.0);
+    const rawMax = parseFacebookDelay(campaign.maxDelay, 3.0);
+    const minDelay = Math.max(0, Math.min(rawMin, rawMax));
     const maxDelay = Math.min(60, Math.max(minDelay, rawMax));
     const campaignId = campaign.id || `fbc-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
     return {
@@ -5811,23 +5927,41 @@ export async function createFacebookCampaignInD1(
         updatedAt: new Date().toISOString(),
       },
       queuedCount: recipients.length,
+      skippedFromMemoryCount: 0,
     };
   }
   await ensureFacebookCampaignSchema(db);
 
   const campaignId = campaign.id || `fbc-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
-  const rawMin = Number(campaign.minDelay) || 2.0;
-  const rawMax = Number(campaign.maxDelay) || 3.0;
-  const minDelay = Math.max(0.5, Math.min(rawMin, rawMax));
+  const rawMin = parseFacebookDelay(campaign.minDelay, 2.0);
+  const rawMax = parseFacebookDelay(campaign.maxDelay, 3.0);
+  const minDelay = Math.max(0, Math.min(rawMin, rawMax));
   const maxDelay = Math.min(60, Math.max(minDelay, rawMax));
 
   // Deduplicate recipients by ID
   const seenIds = new Set<string>();
-  const uniqueRecipients = recipients.filter((r) => {
+  let uniqueRecipients = recipients.filter((r) => {
     if (!r.id || seenIds.has(r.id)) return false;
     seenIds.add(r.id);
     return true;
   });
+
+  // Optionally filter out recipients whose PSID is already saved in broadcast memory
+  let skippedFromMemoryCount = 0;
+  if (campaign.skipAlreadySent) {
+    try {
+      const mem = await getFacebookBroadcastMemoryFromD1(db, campaign.pageId);
+      const sentPsidSet = new Set(mem.entries.map((e) => e.psid));
+      if (sentPsidSet.size > 0) {
+        const beforeCount = uniqueRecipients.length;
+        uniqueRecipients = uniqueRecipients.filter((r) => {
+          const cleanPsid = (r.psid || '').trim();
+          return !cleanPsid || !sentPsidSet.has(cleanPsid);
+        });
+        skippedFromMemoryCount = beforeCount - uniqueRecipients.length;
+      }
+    } catch {}
+  }
 
   // Insert campaign
   await db.prepare(`
@@ -5915,6 +6049,7 @@ export async function createFacebookCampaignInD1(
   return {
     campaign: rowToFacebookCampaign(createdRow),
     queuedCount: insertedCount,
+    skippedFromMemoryCount,
   };
 }
 
@@ -6004,8 +6139,10 @@ export async function updateFacebookCampaignDelaysInD1(
 ): Promise<{ success: boolean; minDelay: number; maxDelay: number; error?: string }> {
   await ensureFacebookCampaignSchema(db);
 
-  const cleanMin = Math.max(0.5, Math.min(Number(minDelay) || 2.0, Number(maxDelay) || 3.0));
-  const cleanMax = Math.min(60, Math.max(cleanMin, Number(maxDelay) || 3.0));
+  const parsedMin = parseFacebookDelay(minDelay, 2.0);
+  const parsedMax = parseFacebookDelay(maxDelay, 3.0);
+  const cleanMin = Math.max(0, Math.min(parsedMin, parsedMax));
+  const cleanMax = Math.min(60, Math.max(cleanMin, parsedMax));
 
   const result = await db.prepare(`
     UPDATE fb_campaigns SET min_delay = ?, max_delay = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
@@ -6101,9 +6238,9 @@ export async function processNextCampaignQueueItemInD1(
     return { success: false, error: 'Queue item was claimed concurrently, retry shortly.' };
   }
 
-  // Calculate fresh random delay within campaign delay range (e.g. 2–3s)
-  const minD = Math.max(0.5, Number(campaign.min_delay) || 2.0);
-  const maxD = Math.max(minD, Number(campaign.max_delay) || 3.0);
+  // Calculate fresh random delay within campaign delay range (supports 0s up to 60s)
+  const minD = Math.max(0, parseFacebookDelay(campaign.min_delay, 2.0));
+  const maxD = Math.max(minD, parseFacebookDelay(campaign.max_delay, 3.0));
   const freshDelaySeconds = Math.round((minD + Math.random() * (maxD - minD)) * 100) / 100;
 
   const psid = (nextPending.psid || '').trim();
@@ -6226,6 +6363,16 @@ export async function processNextCampaignQueueItemInD1(
     await db.prepare(`
       UPDATE fb_campaigns SET accepted_count = accepted_count + 1, remaining_count = MAX(0, remaining_count - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?
     `).bind(campaignId).run();
+
+    try {
+      await recordFacebookBroadcastMemoryInD1(db, {
+        psid,
+        recipientId: nextPending.recipient_id,
+        recipientName: nextPending.recipient_name,
+        pageId: env?.FB_PAGE_ID ? String(env.FB_PAGE_ID).trim() : undefined,
+        campaignId,
+      });
+    } catch {}
   } else if (dispatchRes.notConfigured) {
     // Simulated mode when Worker secrets are not yet configured
     const simMid = `sim_mid_${crypto.randomUUID().slice(0, 16)}`;
@@ -6238,6 +6385,16 @@ export async function processNextCampaignQueueItemInD1(
     await db.prepare(`
       UPDATE fb_campaigns SET accepted_count = accepted_count + 1, remaining_count = MAX(0, remaining_count - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?
     `).bind(campaignId).run();
+
+    try {
+      await recordFacebookBroadcastMemoryInD1(db, {
+        psid,
+        recipientId: nextPending.recipient_id,
+        recipientName: nextPending.recipient_name,
+        pageId: env?.FB_PAGE_ID ? String(env.FB_PAGE_ID).trim() : undefined,
+        campaignId,
+      });
+    } catch {}
   } else if (dispatchRes.policyBlocked) {
     await db.prepare(`
       UPDATE fb_campaign_queue

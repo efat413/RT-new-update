@@ -620,7 +620,7 @@ describe('Facebook Broadcaster Comprehensive Security & Deployment Audit (Part 6
   });
 
   describe('5. Pacing Delay Range Bounds & Dynamic Modification', () => {
-    it('bounds invalid or negative delay ranges safely (min >= 0.5s, max <= 60s)', async () => {
+    it('bounds invalid or negative delay ranges safely (min >= 0s, max <= 60s)', async () => {
       const { campaign } = await createFacebookCampaignInD1(
         mockDb as any,
         {
@@ -628,19 +628,23 @@ describe('Facebook Broadcaster Comprehensive Security & Deployment Audit (Part 6
           audienceType: 'page_contacts',
           tag: 'NONE',
           messageTemplate: 'Hi',
-          minDelay: -5, // Invalid negative
+          minDelay: -5, // Invalid negative clamps to 0
           maxDelay: 999, // Exceeds cap
         },
         [{ id: 'b-1', name: 'User B', psid: 'psid_b', isWithin24Hours: true }]
       );
 
-      expect(campaign.minDelay).toBe(0.5);
+      expect(campaign.minDelay).toBe(0);
       expect(campaign.maxDelay).toBe(60);
 
-      // Updating delay during run also sanitizes bounds
+      // Updating delay during run also sanitizes bounds and supports 0s+
       const updated = await updateFacebookCampaignDelaysInD1(mockDb as any, campaign.id, 0.1, 100);
-      expect(updated.minDelay).toBe(0.5);
+      expect(updated.minDelay).toBe(0.1);
       expect(updated.maxDelay).toBe(60);
+
+      const zeroUpdated = await updateFacebookCampaignDelaysInD1(mockDb as any, campaign.id, 0, 0);
+      expect(zeroUpdated.minDelay).toBe(0);
+      expect(zeroUpdated.maxDelay).toBe(0);
     });
   });
 

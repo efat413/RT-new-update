@@ -110,6 +110,8 @@ import {
   getFacebookMessageTemplateByIdFromD1,
   saveFacebookMessageTemplateInD1,
   deleteFacebookMessageTemplateFromD1,
+  getFacebookBroadcastMemoryFromD1,
+  resetFacebookBroadcastMemoryInD1,
   // Blocked IPs & Fraud Prevention
   isIpBlocked,
   getAllBlockedIps,
@@ -8802,6 +8804,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       return jsonResponse({ success: false, error: 'Invalid campaign payload. Name and recipients are required.' }, 400);
     }
 
+    const effectivePageId = body.pageId
+      ? String(body.pageId).trim()
+      : (env.FB_PAGE_ID ? String(env.FB_PAGE_ID).trim() : undefined);
+
     const result = await createFacebookCampaignInD1(
       env.DB,
       {
@@ -8812,6 +8818,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         minDelay: body.minDelay,
         maxDelay: body.maxDelay,
         createdBy: auth!.dbUser.email,
+        skipAlreadySent: Boolean(body.skipAlreadySent),
+        pageId: effectivePageId,
       },
       body.recipients
     );
@@ -8825,12 +8833,20 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
           action: 'FACEBOOK_CAMPAIGN_CREATE',
           targetId: result.campaign.id,
           targetType: 'facebook_campaign',
-          details: `Created campaign "${result.campaign.name}" with ${result.queuedCount} queued recipients (Delays: ${result.campaign.minDelay}s-${result.campaign.maxDelay}s).`,
+          details: `Created campaign "${result.campaign.name}" with ${result.queuedCount} queued recipients (Delays: ${result.campaign.minDelay}s-${result.campaign.maxDelay}s, Skipped from memory: ${result.skippedFromMemoryCount || 0}).`,
         });
       } catch {}
     }
 
-    return jsonResponse({ success: true, campaign: result.campaign, queuedCount: result.queuedCount }, 201);
+    return jsonResponse(
+      {
+        success: true,
+        campaign: result.campaign,
+        queuedCount: result.queuedCount,
+        skippedFromMemoryCount: result.skippedFromMemoryCount || 0,
+      },
+      201
+    );
   }
 
   // List Campaigns (GET /api/admin/facebook/campaigns)
@@ -8967,11 +8983,20 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
     const { data: body, errorResponse: jsonErr } = await safeParseJson(request);
     if (jsonErr) return jsonErr;
 
+    const parsedMinDelay =
+      body?.minDelay !== undefined && body?.minDelay !== null && body?.minDelay !== '' && Number.isFinite(Number(body.minDelay))
+        ? Number(body.minDelay)
+        : 2.0;
+    const parsedMaxDelay =
+      body?.maxDelay !== undefined && body?.maxDelay !== null && body?.maxDelay !== '' && Number.isFinite(Number(body.maxDelay))
+        ? Number(body.maxDelay)
+        : 3.0;
+
     const res = await updateFacebookCampaignDelaysInD1(
       env.DB,
       campaignId,
-      Number(body?.minDelay) || 2.0,
-      Number(body?.maxDelay) || 3.0
+      parsedMinDelay,
+      parsedMaxDelay
     );
 
     if (res.success && env.DB) {
@@ -9030,6 +9055,75 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
     }
 
     return jsonResponse({ success: true, campaign: res.campaign, queue: res.queue });
+  }
+
+  // 11F2. Facebook Broadcast Memory (GET & Reset)
+  if (path === '/api/admin/facebook/memory' && method === 'GET') {
+    const { auth, errorResponse } = await requireAuth(request, env);
+    if (errorResponse) return errorResponse;
+    const isAuthorized =
+      hasPermission(auth!, 'settings.manage') ||
+      Boolean(auth?.legacyPermissions?.canManageSettings) ||
+      auth?.role === 'admin' ||
+      auth?.role === 'super_admin';
+
+    if (!isAuthorized) {
+      return jsonResponse({ success: false, error: 'Forbidden.' }, 403);
+    }
+
+    const pageId = url.searchParams.get('pageId') || (env.FB_PAGE_ID ? String(env.FB_PAGE_ID).trim() : undefined);
+    const memory = await getFacebookBroadcastMemoryFromD1(env.DB, pageId);
+    return jsonResponse({
+      success: true,
+      totalSaved: memory.totalSaved,
+      sentPsids: memory.entries.map((e) => e.psid),
+      entries: memory.entries,
+    });
+  }
+
+  if (
+    (path === '/api/admin/facebook/memory/reset' && method === 'POST') ||
+    (path === '/api/admin/facebook/memory' && method === 'DELETE')
+  ) {
+    const { auth, errorResponse } = await requireAuth(request, env);
+    if (errorResponse) return errorResponse;
+    const isAuthorized =
+      hasPermission(auth!, 'settings.manage') ||
+      Boolean(auth?.legacyPermissions?.canManageSettings) ||
+      auth?.role === 'admin' ||
+      auth?.role === 'super_admin';
+
+    if (!isAuthorized) {
+      return jsonResponse({ success: false, error: 'Forbidden.' }, 403);
+    }
+
+    const { data: body } = await safeParseJson(request);
+    const pageId =
+      url.searchParams.get('pageId') ||
+      (body?.pageId ? String(body.pageId).trim() : undefined) ||
+      (env.FB_PAGE_ID ? String(env.FB_PAGE_ID).trim() : undefined);
+
+    const resetRes = await resetFacebookBroadcastMemoryInD1(env.DB, pageId);
+
+    if (env.DB) {
+      try {
+        await insertAuditLogInD1(env.DB, {
+          actorId: auth!.dbUser.id,
+          actorEmail: auth!.dbUser.email,
+          actorRole: auth!.role,
+          action: 'FACEBOOK_BROADCAST_MEMORY_RESET',
+          targetId: pageId || 'all_pages',
+          targetType: 'facebook_broadcast_memory',
+          details: `Reset Facebook broadcaster sent memory (${resetRes.clearedCount} record(s) cleared).`,
+        });
+      } catch {}
+    }
+
+    return jsonResponse({
+      success: true,
+      clearedCount: resetRes.clearedCount,
+      totalSaved: 0,
+    });
   }
 
   // 11G. Get Facebook Messenger Recipients (GET /api/admin/facebook/recipients)

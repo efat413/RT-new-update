@@ -6,6 +6,8 @@ import {
   updateFacebookCampaignDelaysInD1,
   processNextCampaignQueueItemInD1,
   recordMetaDeliveryWatermarkInD1,
+  getFacebookBroadcastMemoryFromD1,
+  resetFacebookBroadcastMemoryInD1,
 } from '../src/server/db';
 import { Env } from '../src/server/types';
 
@@ -14,12 +16,14 @@ class MockD1Database {
   public tables: {
     fb_campaigns: Map<string, any>;
     fb_campaign_queue: Map<string, any>;
+    fb_broadcast_memory: Map<string, any>;
   };
 
   constructor() {
     this.tables = {
       fb_campaigns: new Map(),
       fb_campaign_queue: new Map(),
+      fb_broadcast_memory: new Map(),
     };
   }
 
@@ -306,6 +310,38 @@ class MockD1Database {
           return { success: false, meta: { changes: 0 } };
         }
 
+        // INSERT OR REPLACE INTO fb_broadcast_memory
+        if (cleanQuery.includes('INSERT OR REPLACE INTO fb_broadcast_memory')) {
+          const [psid, recipient_id, recipient_name, page_id, campaign_id] = args;
+          db.tables.fb_broadcast_memory.set(psid, {
+            psid,
+            recipient_id,
+            recipient_name,
+            page_id,
+            campaign_id,
+            sent_at: new Date().toISOString(),
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+
+        // DELETE FROM fb_broadcast_memory
+        if (cleanQuery.includes('DELETE FROM fb_broadcast_memory')) {
+          if (args.length > 0 && args[0]) {
+            const targetPageId = args[0];
+            let changes = 0;
+            for (const [k, v] of db.tables.fb_broadcast_memory.entries()) {
+              if (!v.page_id || v.page_id === targetPageId) {
+                db.tables.fb_broadcast_memory.delete(k);
+                changes++;
+              }
+            }
+            return { success: true, meta: { changes } };
+          }
+          const changes = db.tables.fb_broadcast_memory.size;
+          db.tables.fb_broadcast_memory.clear();
+          return { success: true, meta: { changes } };
+        }
+
         return { success: true, meta: { changes: 0 } };
       },
 
@@ -383,6 +419,16 @@ class MockD1Database {
             (q) => q.campaign_id === campaignId
           );
           return { results: matches };
+        }
+
+        // SELECT * FROM fb_broadcast_memory
+        if (cleanQuery.includes('SELECT * FROM fb_broadcast_memory')) {
+          let results = Array.from(db.tables.fb_broadcast_memory.values());
+          if (args.length > 0 && args[0]) {
+            const targetPageId = args[0];
+            results = results.filter((r) => !r.page_id || r.page_id === targetPageId);
+          }
+          return { results };
         }
 
         return { results: [] };
@@ -716,6 +762,129 @@ describe('Facebook Broadcaster Campaign Engine & Persistent Queue (Part 5)', () 
       expect(details.campaign?.deliveredCount).toBe(1);
       expect(details.queue[0].status).toBe('delivered');
       expect(details.queue[0].deliveredWatermark).toBeDefined();
+    });
+  });
+
+  describe('6. Zero-Second Delay & 24-Hour Broadcast Memory', () => {
+    it('supports 0-second delay (0.0s) through creation, live update, and queue processing', async () => {
+      const recipients = [
+        { id: 'rec-z1', name: 'Zero Delay User 1', psid: 'psid_z1', isWithin24Hours: true, personalizedText: 'Instant 1' },
+        { id: 'rec-z2', name: 'Zero Delay User 2', psid: 'psid_z2', isWithin24Hours: true, personalizedText: 'Instant 2' },
+      ];
+
+      const { campaign } = await createFacebookCampaignInD1(
+        mockDb,
+        {
+          name: 'Zero Delay Campaign',
+          audienceType: 'page_contacts',
+          tag: 'NONE',
+          messageTemplate: 'Instant',
+          minDelay: 0,
+          maxDelay: 0,
+        },
+        recipients
+      );
+
+      expect(campaign.minDelay).toBe(0);
+      expect(campaign.maxDelay).toBe(0);
+
+      const step1 = await processNextCampaignQueueItemInD1(mockDb, campaign.id, testEnv);
+      expect(step1.success).toBe(true);
+      expect(step1.delayUsedSeconds).toBe(0);
+
+      const delayUpdate = await updateFacebookCampaignDelaysInD1(mockDb, campaign.id, 0, 0.5);
+      expect(delayUpdate.success).toBe(true);
+      expect(delayUpdate.minDelay).toBe(0);
+      expect(delayUpdate.maxDelay).toBe(0.5);
+    });
+
+    it('records sent PSIDs in memory, skips old recipients for new-only broadcasts, and allows reset to send to everyone again', async () => {
+      const firstBatch = [
+        { id: 'rec-m1', name: 'Old User 1', psid: 'psid_m1', isWithin24Hours: true, personalizedText: 'Hello Old 1' },
+        { id: 'rec-m2', name: 'Old User 2', psid: 'psid_m2', isWithin24Hours: true, personalizedText: 'Hello Old 2' },
+      ];
+
+      const c1 = await createFacebookCampaignInD1(
+        mockDb,
+        {
+          name: 'First Broadcast',
+          audienceType: 'page_contacts',
+          tag: 'NONE',
+          messageTemplate: 'Hello',
+          skipAlreadySent: true,
+          pageId: testEnv.FB_PAGE_ID,
+        },
+        firstBatch
+      );
+      expect(c1.queuedCount).toBe(2);
+
+      // Process both messages so both PSIDs are recorded in broadcast memory
+      await processNextCampaignQueueItemInD1(mockDb, c1.campaign.id, testEnv);
+      await processNextCampaignQueueItemInD1(mockDb, c1.campaign.id, testEnv);
+
+      const memBeforeReset = await getFacebookBroadcastMemoryFromD1(mockDb, testEnv.FB_PAGE_ID);
+      expect(memBeforeReset.totalSaved).toBe(2);
+      expect(memBeforeReset.entries.map((e) => e.psid).sort()).toEqual(['psid_m1', 'psid_m2']);
+
+      // Second broadcast with Old + New recipients and skipAlreadySent=true: should queue ONLY New User 3
+      const secondBatch = [
+        ...firstBatch,
+        { id: 'rec-m3', name: 'New User 3', psid: 'psid_m3', isWithin24Hours: true, personalizedText: 'Hello New 3' },
+      ];
+      const c2 = await createFacebookCampaignInD1(
+        mockDb,
+        {
+          name: 'New-Only Broadcast',
+          audienceType: 'page_contacts',
+          tag: 'NONE',
+          messageTemplate: 'Hello',
+          skipAlreadySent: true,
+          pageId: testEnv.FB_PAGE_ID,
+        },
+        secondBatch
+      );
+      expect(c2.queuedCount).toBe(1);
+      expect(c2.skippedFromMemoryCount).toBe(2);
+      const c2Details = await getFacebookCampaignByIdFromD1(mockDb, c2.campaign.id);
+      expect(c2Details.queue[0].psid).toBe('psid_m3');
+
+      // When skipAlreadySent=false ("Include Everyone"), all 3 recipients are queued even before reset
+      const c3 = await createFacebookCampaignInD1(
+        mockDb,
+        {
+          name: 'Include Everyone Broadcast',
+          audienceType: 'page_contacts',
+          tag: 'NONE',
+          messageTemplate: 'Hello',
+          skipAlreadySent: false,
+          pageId: testEnv.FB_PAGE_ID,
+        },
+        secondBatch
+      );
+      expect(c3.queuedCount).toBe(3);
+      expect(c3.skippedFromMemoryCount).toBe(0);
+
+      // Click Reset Memory -> clears memory so even skipAlreadySent=true sends to everyone again
+      const resetRes = await resetFacebookBroadcastMemoryInD1(mockDb, testEnv.FB_PAGE_ID);
+      expect(resetRes.clearedCount).toBe(2);
+
+      const memAfterReset = await getFacebookBroadcastMemoryFromD1(mockDb, testEnv.FB_PAGE_ID);
+      expect(memAfterReset.totalSaved).toBe(0);
+
+      const c4 = await createFacebookCampaignInD1(
+        mockDb,
+        {
+          name: 'Post-Reset Broadcast',
+          audienceType: 'page_contacts',
+          tag: 'NONE',
+          messageTemplate: 'Hello',
+          skipAlreadySent: true,
+          pageId: testEnv.FB_PAGE_ID,
+        },
+        secondBatch
+      );
+      expect(c4.queuedCount).toBe(3);
+      expect(c4.skippedFromMemoryCount).toBe(0);
     });
   });
 });

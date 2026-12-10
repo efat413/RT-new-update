@@ -66,6 +66,9 @@ import {
   saveFacebookTemplate,
   updateFacebookTemplate,
   deleteFacebookTemplate,
+  fetchFacebookBroadcastMemory,
+  resetFacebookBroadcastMemory,
+  FacebookBroadcastMemoryEntry,
 } from '../services/facebookApi';
 import { FacebookConfigStatus } from '../server/facebookMessenger';
 import {
@@ -152,10 +155,15 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
   const [templateToDelete, setTemplateToDelete] = useState<FacebookMessageTemplate | null>(null);
   const [isDeletingTemplate, setIsDeletingTemplate] = useState<boolean>(false);
 
-  // Dynamic Pacing Controls (Min / Max Random Delay - default 2-3 seconds per user requirement)
+  // Dynamic Pacing Controls (Min / Max Random Delay - supports 0.0s up to 60s)
   const [minDelay, setMinDelay] = useState<number>(2.0);
   const [maxDelay, setMaxDelay] = useState<number>(3.0);
-  const [skipDuplicates, setSkipDuplicates] = useState<boolean>(true);
+
+  // 24-Hour Broadcast Sent Memory State (persisted in Cloudflare D1)
+  const [skipAlreadySent, setSkipAlreadySent] = useState<boolean>(true);
+  const [sentMemoryMap, setSentMemoryMap] = useState<Record<string, FacebookBroadcastMemoryEntry>>({});
+  const [isLoadingMemory, setIsLoadingMemory] = useState<boolean>(false);
+  const [isResettingMemory, setIsResettingMemory] = useState<boolean>(false);
 
   // Persistent Campaign Engine State (Cloudflare D1)
   const [activeCampaignId, setActiveCampaignId] = useState<string | null>(null);
@@ -301,13 +309,34 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
     }
   };
 
-  // Check backend Meta setup status and load saved campaigns, recipients, and templates on mount
+  // Load 24-hour broadcast sent memory from Cloudflare D1
+  const loadBroadcastMemory = async (targetPageId?: string | null) => {
+    setIsLoadingMemory(true);
+    try {
+      const res = await fetchFacebookBroadcastMemory(targetPageId || pageId || undefined);
+      if (res.success && Array.isArray(res.entries)) {
+        const nextMap: Record<string, FacebookBroadcastMemoryEntry> = {};
+        res.entries.forEach((entry) => {
+          const cleanPsid = (entry.psid || '').trim();
+          if (cleanPsid) {
+            nextMap[cleanPsid] = entry;
+          }
+        });
+        setSentMemoryMap(nextMap);
+      }
+    } catch {} finally {
+      setIsLoadingMemory(false);
+    }
+  };
+
+  // Check backend Meta setup status and load saved campaigns, recipients, templates, and memory on mount
   useEffect(() => {
     fetchFacebookStatus().then((res) => {
       if (res.success && res.status) {
         setConfigStatus(res.status);
         if (res.status.pageId) {
           setPageId(res.status.pageId);
+          loadBroadcastMemory(res.status.pageId);
         }
         if (res.status.pageName) {
           setPageName(res.status.pageName);
@@ -325,6 +354,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
     loadSavedCampaigns();
     loadRecipients();
     loadTemplates();
+    loadBroadcastMemory();
   }, []);
 
   const handleTestMetaConnection = async () => {
@@ -337,6 +367,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
       if (res.success) {
         if (res.pageId) {
           setPageId(res.pageId);
+          loadBroadcastMemory(res.pageId);
         }
         if (res.pageName) {
           setPageName(res.pageName);
@@ -397,9 +428,10 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
     maxDelayRef.current = maxDelay;
   }, [minDelay, maxDelay]);
 
-  // Live delay range modification: applies to future sends and persists to D1
+  // Live delay range modification: allows down to 0.0s, applies to future sends and persists to D1
   const handleUpdateMinDelay = (val: number) => {
-    const newMin = Math.max(0.5, Math.min(val, maxDelay));
+    const safeVal = Number.isFinite(val) ? val : 0;
+    const newMin = Math.max(0, Math.min(safeVal, maxDelay));
     setMinDelay(newMin);
     minDelayRef.current = newMin;
 
@@ -420,7 +452,8 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
   };
 
   const handleUpdateMaxDelay = (val: number) => {
-    const newMax = Math.max(minDelay, val);
+    const safeVal = Number.isFinite(val) ? val : 0;
+    const newMax = Math.max(minDelay, Math.max(0, safeVal));
     setMaxDelay(newMax);
     maxDelayRef.current = newMax;
 
@@ -437,6 +470,27 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
         .catch(() => {});
     } else {
       addLog('pacing', `[PACING CONFIG] Delay range set to ${minDelay.toFixed(1)}s–${newMax.toFixed(1)}s.`);
+    }
+  };
+
+  const handleApplyDelayPreset = (presetMin: number, presetMax: number) => {
+    const cleanMin = Math.max(0, presetMin);
+    const cleanMax = Math.max(cleanMin, presetMax);
+    setMinDelay(cleanMin);
+    setMaxDelay(cleanMax);
+    minDelayRef.current = cleanMin;
+    maxDelayRef.current = cleanMax;
+
+    if (activeCampaignId) {
+      updateFacebookCampaignDelays(activeCampaignId, cleanMin, cleanMax)
+        .then((res) => {
+          if (res.success) {
+            addLog('pacing', `[PACING PRESET] Live delay set to ${cleanMin.toFixed(1)}s–${cleanMax.toFixed(1)}s in D1.`);
+          }
+        })
+        .catch(() => {});
+    } else {
+      addLog('pacing', `[PACING PRESET] Delay range set to ${cleanMin.toFixed(1)}s–${cleanMax.toFixed(1)}s.`);
     }
   };
 
@@ -662,6 +716,40 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
       return true;
     });
   }, [audienceCandidates, last24hCandidates, recipientFilter]);
+
+  // Memory status helpers & counts
+  const isRecipientInMemory = (r: FacebookRecipient): boolean => {
+    const cleanPsid = (r.psid || '').trim();
+    return Boolean(cleanPsid && sentMemoryMap[cleanPsid]);
+  };
+
+  const totalSavedInMemoryCount = useMemo(() => Object.keys(sentMemoryMap).length, [sentMemoryMap]);
+
+  const last24hNewCandidates = useMemo(
+    () => last24hCandidates.filter((r) => !isRecipientInMemory(r)),
+    [last24hCandidates, sentMemoryMap]
+  );
+
+  const last24hInMemoryCount = last24hCandidates.length - last24hNewCandidates.length;
+
+  const eligibleNewCandidates = useMemo(
+    () => eligibleCandidates.filter((r) => !isRecipientInMemory(r)),
+    [eligibleCandidates, sentMemoryMap]
+  );
+
+  // Selected recipients that will actually be dispatched under current memory mode
+  const effectiveSelectedQueue = useMemo(() => {
+    const candidatePool = recipientFilter === 'last_24_hours' ? last24hCandidates : audienceCandidates;
+    const selectedList = candidatePool.filter((r) => selectedRecipientIds.has(r.id));
+    if (!skipAlreadySent) return selectedList;
+    return selectedList.filter((r) => !isRecipientInMemory(r));
+  }, [recipientFilter, last24hCandidates, audienceCandidates, selectedRecipientIds, skipAlreadySent, sentMemoryMap]);
+
+  const skippedSelectedByMemoryCount = useMemo(() => {
+    const candidatePool = recipientFilter === 'last_24_hours' ? last24hCandidates : audienceCandidates;
+    const selectedCount = candidatePool.filter((r) => selectedRecipientIds.has(r.id)).length;
+    return Math.max(0, selectedCount - effectiveSelectedQueue.length);
+  }, [recipientFilter, last24hCandidates, audienceCandidates, selectedRecipientIds, effectiveSelectedQueue]);
 
   // Parse message variations (supports either '---' line breaks or '|' delimiter)
   const parsedVariations = useMemo(() => {
@@ -904,49 +992,134 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
     addLog('info', `Switched filter to "${filterName}". Selected recipients cleared to prevent cross-filter dispatches.`);
   };
 
-  // Requirement 13: Select All action that selects only the recipients returned by the active Last 24 Hours filter
+  // Select Last 24 Hours (respects Memory Mode: skips saved in memory when skipAlreadySent is ON)
   const handleSelectAllLast24Hours = () => {
     if (audienceType === 'website_customers' || audienceType === 'post_purchase_subscribers') {
       setAudienceType('page_contacts');
     }
     setRecipientFilter('last_24_hours');
+    const targetList = skipAlreadySent ? last24hNewCandidates : last24hCandidates;
     if (last24hCandidates.length === 0) {
       setSelectedRecipientIds(new Set());
       showNotification('info', 'No Last 24 Hours Senders', 'No contacts sent an incoming message within the last 24 hours. Click "Sync Facebook Contacts" to fetch recent messages.');
       addLog('warn', 'No recipients matching Last 24 Hours incoming message filter. Try clicking Sync Facebook Contacts.');
       return;
     }
-    const ids = new Set(last24hCandidates.map((r) => r.id));
+    if (targetList.length === 0 && skipAlreadySent) {
+      setSelectedRecipientIds(new Set());
+      showNotification(
+        'info',
+        'No New Unsent Recipients in 24h',
+        `All ${last24hCandidates.length} contact(s) from the last 24 hours are already saved in memory. Click "Reset Memory" or switch to "Send to Everyone" to message them again.`
+      );
+      addLog('info', `All ${last24hCandidates.length} Last 24h contact(s) are already in memory (0 new recipients).`);
+      return;
+    }
+    const ids = new Set(targetList.map((r) => r.id));
     setSelectedRecipientIds(ids);
-    addLog('info', `Selected all ${ids.size} recipient(s) from Last 24 Hours filter.`);
+    addLog(
+      'info',
+      skipAlreadySent
+        ? `Selected ${ids.size} new (unsent) recipient(s) from Last 24 Hours (${last24hInMemoryCount} previously sent skipped by memory).`
+        : `Selected all ${ids.size} recipient(s) from Last 24 Hours (including previously sent).`
+    );
   };
 
   const handleSelectAllInActiveFilter = () => {
-    if (filteredAudienceCandidates.length === 0) {
+    const targetList = skipAlreadySent
+      ? filteredAudienceCandidates.filter((r) => !isRecipientInMemory(r))
+      : filteredAudienceCandidates;
+    if (targetList.length === 0) {
       setSelectedRecipientIds(new Set());
-      showNotification('info', 'No Matching Recipients', 'No recipients found for the active filter.');
+      showNotification('info', 'No Matching Recipients', 'No unsent recipients found for the active filter.');
       return;
     }
-    const ids = new Set(filteredAudienceCandidates.map((r) => r.id));
+    const ids = new Set(targetList.map((r) => r.id));
     setSelectedRecipientIds(ids);
-    addLog('info', `Selected all ${ids.size} recipient(s) in active filter view.`);
+    addLog('info', `Selected ${ids.size} recipient(s) in active filter view.`);
   };
 
   const handleSelectAllEligible = () => {
+    const targetList = skipAlreadySent ? eligibleNewCandidates : eligibleCandidates;
     if (eligibleCandidates.length === 0) {
       setSelectedRecipientIds(new Set());
       showNotification('info', 'No Eligible Recipients', 'No eligible recipients found.');
       addLog('warn', 'No eligible recipients found.');
       return;
     }
-    const eligibleIds = new Set(eligibleCandidates.map((r) => r.id));
+    if (targetList.length === 0 && skipAlreadySent) {
+      setSelectedRecipientIds(new Set());
+      showNotification(
+        'info',
+        'All Eligible Already Sent',
+        `All ${eligibleCandidates.length} eligible recipient(s) are saved in memory. Reset memory or switch to "Send to Everyone" to resend.`
+      );
+      return;
+    }
+    const eligibleIds = new Set(targetList.map((r) => r.id));
     setSelectedRecipientIds(eligibleIds);
-    addLog('info', `Selected all ${eligibleIds.size} eligible recipient(s).`);
+    addLog('info', `Selected ${eligibleIds.size} eligible recipient(s).`);
   };
 
   const handleDeselectAll = () => {
     setSelectedRecipientIds(new Set());
     addLog('info', 'Deselected all recipients.');
+  };
+
+  const handleToggleSkipAlreadySent = (onlyNew: boolean) => {
+    setSkipAlreadySent(onlyNew);
+    if (onlyNew) {
+      // Prune already-sent recipients from current selection so counts stay consistent
+      setSelectedRecipientIds((prev) => {
+        const next = new Set<string>();
+        const pool = recipientFilter === 'last_24_hours' ? last24hCandidates : audienceCandidates;
+        pool.forEach((r) => {
+          if (prev.has(r.id) && !isRecipientInMemory(r)) {
+            next.add(r.id);
+          }
+        });
+        return next;
+      });
+      addLog('info', '[MEMORY MODE] Switched to "New Only" — recipients already saved in memory will be skipped.');
+    } else {
+      // Include previously sent users if filtering last 24h or eligible
+      if (recipientFilter === 'last_24_hours' && last24hCandidates.length > 0) {
+        setSelectedRecipientIds(new Set(last24hCandidates.map((r) => r.id)));
+      }
+      addLog('info', '[MEMORY MODE] Switched to "Include Everyone (Old + New)" — previously sent recipients will also receive messages.');
+    }
+  };
+
+  const handleResetMemory = async () => {
+    setIsResettingMemory(true);
+    try {
+      const res = await resetFacebookBroadcastMemory(pageId || undefined);
+      if (res.success) {
+        const previousCount = totalSavedInMemoryCount;
+        setSentMemoryMap({});
+        // If user is in Last 24 Hours view, auto-select all 24h contacts (old + new) right after reset
+        if (recipientFilter === 'last_24_hours' && last24hCandidates.length > 0) {
+          setSelectedRecipientIds(new Set(last24hCandidates.map((r) => r.id)));
+        }
+        addLog(
+          'success',
+          `[MEMORY RESET] Cleared ${res.clearedCount ?? previousCount} saved recipient record(s). Everyone (old + new) is now eligible to receive the next broadcast.`
+        );
+        showNotification(
+          'success',
+          'মেমোরি রিসেট সম্পন্ন (Memory Reset)',
+          `মেমোরি থেকে ${res.clearedCount ?? previousCount} জনের তথ্য মুছে ফেলা হয়েছে। এখন পুরাতন ও নতুন সবার কাছে মেসেজ যাবে।`
+        );
+      } else {
+        showNotification('error', 'Memory Reset Failed', res.error || 'Could not reset broadcast memory.');
+        addLog('error', `[MEMORY RESET ERROR] ${res.error || 'Unknown error'}`);
+      }
+    } catch (err: any) {
+      showNotification('error', 'Memory Reset Error', err.message || 'Network error resetting memory.');
+      addLog('error', `[MEMORY RESET ERROR] ${err.message || 'Network error'}`);
+    } finally {
+      setIsResettingMemory(false);
+    }
   };
 
   // START PERSISTENT CAMPAIGN IN D1
@@ -957,9 +1130,19 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
     }
 
     const candidatePool = recipientFilter === 'last_24_hours' ? last24hCandidates : audienceCandidates;
-    const queue = candidatePool.filter((r) => selectedRecipientIds.has(r.id));
-    if (queue.length === 0) {
+    const selectedRaw = candidatePool.filter((r) => selectedRecipientIds.has(r.id));
+    if (selectedRaw.length === 0) {
       showNotification('error', 'Empty Queue', 'Please select at least one eligible recipient for dispatch.');
+      return;
+    }
+
+    const queue = skipAlreadySent ? selectedRaw.filter((r) => !isRecipientInMemory(r)) : selectedRaw;
+    if (queue.length === 0) {
+      showNotification(
+        'info',
+        'সবাইকে আগেই মেসেজ পাঠানো হয়েছে',
+        'সিলেক্ট করা সব ব্যবহারকারী মেমোরিতে সেভ আছে। পুরাতনদের কাছেও পাঠাতে চাইলে "Reset Memory" বাটনে ক্লিক করুন অথবা "সবাইকে পাঠান" অপশন বেছে নিন।'
+      );
       return;
     }
 
@@ -967,7 +1150,11 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
     isPausedRef.current = false;
     isCancelledRef.current = false;
 
-    addLog('info', `=== CREATING PERSISTENT CAMPAIGN IN CLOUDFLARE D1 (${queue.length} RECIPIENTS) ===`);
+    const skippedLocal = selectedRaw.length - queue.length;
+    addLog(
+      'info',
+      `=== CREATING PERSISTENT CAMPAIGN IN CLOUDFLARE D1 (${queue.length} RECIPIENTS${skippedLocal > 0 ? `, ${skippedLocal} skipped from memory` : ''}) ===`
+    );
 
     const recipientList = queue.map((r) => {
       const variation = parsedVariations[Math.floor(Math.random() * parsedVariations.length)] || '';
@@ -997,6 +1184,8 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
       messageTemplate: parsedVariations[0] || '',
       minDelay: minDelayRef.current,
       maxDelay: maxDelayRef.current,
+      skipAlreadySent,
+      pageId: pageId || undefined,
       recipients: recipientList,
     };
 
@@ -1022,6 +1211,9 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
       });
 
       addLog('success', `[D1 QUEUE READY] Campaign "${camp.name}" persisted (ID: ${camp.id}) with ${camp.totalQueued} items.`);
+      if ((createRes.skippedFromMemoryCount || 0) > 0) {
+        addLog('info', `[MEMORY FILTER] Skipped ${createRes.skippedFromMemoryCount} recipient(s) already saved in 24h broadcast memory.`);
+      }
       addLog('info', `Pacing Engine: Configurable random delay between ${camp.minDelay.toFixed(1)}s and ${camp.maxDelay.toFixed(1)}s (dynamically adjustable during run).`);
       addLog('warn', `Notice: Delivered count strictly updates upon verified Meta delivery webhook watermark receipts.`);
       addLog('info', `Starting execution loop...`);
@@ -1057,6 +1249,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
         addLog('delivery', `Verification note: Final DELIVERED count will increment as Meta delivery webhook receipts arrive.`);
         showNotification('success', 'Campaign Complete', 'All broadcast queue items have been processed in D1.');
         loadSavedCampaigns();
+        loadBroadcastMemory();
         return;
       }
 
@@ -1070,6 +1263,20 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
             accepted: prev.accepted + 1,
             remaining: Math.max(0, prev.remaining - 1),
           }));
+          if (item.psid) {
+            const cleanPsid = String(item.psid).trim();
+            setSentMemoryMap((prev) => ({
+              ...prev,
+              [cleanPsid]: {
+                psid: cleanPsid,
+                recipientId: item.recipientId,
+                recipientName: item.recipientName,
+                pageId: pageId || undefined,
+                campaignId,
+                sentAt: new Date().toISOString(),
+              },
+            }));
+          }
           addLog('dispatch', `[ACCEPTED] Dispatched to ${item.recipientName} [PSID: ${item.psid?.slice(0, 10)}...] via Meta Tag: ${selectedTag} (Meta Message ID: ${item.metaMessageId})`);
         } else if (item.status === 'skipped') {
           setMetrics((prev) => ({
@@ -1403,7 +1610,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                 </span>
                 <span className="text-slate-300">•</span>
                 <span className="font-semibold text-blue-700">
-                  Selected for Queue: <strong>{selectedRecipientIds.size}</strong>
+                  মেসেজ যাবে (Will Send): <strong>{effectiveSelectedQueue.length}</strong>
                 </span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1415,22 +1622,32 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                     }
                     handleFilterChange('last_24_hours');
                     setShowRecipientInspector(true);
-                    if (last24hCandidates.length > 0) {
-                      setSelectedRecipientIds(new Set(last24hCandidates.map((r) => r.id)));
-                      addLog('info', `Selected all ${last24hCandidates.length} Last 24 Hours contact(s).`);
+                    const target24h = skipAlreadySent ? last24hNewCandidates : last24hCandidates;
+                    if (target24h.length > 0) {
+                      setSelectedRecipientIds(new Set(target24h.map((r) => r.id)));
+                      addLog(
+                        'info',
+                        skipAlreadySent
+                          ? `Selected ${target24h.length} new Last 24 Hours contact(s) (${last24hInMemoryCount} saved in memory skipped).`
+                          : `Selected all ${target24h.length} Last 24 Hours contact(s).`
+                      );
+                    } else if (last24hCandidates.length > 0 && skipAlreadySent) {
+                      showNotification('info', 'সবাই মেমোরিতে সেভ আছে', 'গত ২৪ ঘণ্টার সব কন্টাক্টকে আগেই মেসেজ পাঠানো হয়েছে। রিসেট মেমোরি বাটনে ক্লিক করলে সবার কাছে আবার যাবে।');
                     }
                   }}
                   className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] cursor-pointer shadow-2xs flex items-center gap-1"
                 >
                   <Clock3 className="w-3 h-3" />
-                  <span>Select Last 24 Hours ({last24hCandidates.length})</span>
+                  <span>
+                    Select Last 24 Hours ({skipAlreadySent ? last24hNewCandidates.length : last24hCandidates.length})
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={handleSelectAllEligible}
                   className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] cursor-pointer shadow-2xs"
                 >
-                  Select Eligible ({eligibleCandidates.length})
+                  Select Eligible ({skipAlreadySent ? eligibleNewCandidates.length : eligibleCandidates.length})
                 </button>
                 <button
                   type="button"
@@ -1449,6 +1666,107 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                   <RefreshCw className={`w-3 h-3 ${isLoadingRecipients ? 'animate-spin' : ''}`} />
                   <span>{isLoadingRecipients ? 'Syncing...' : 'Sync Facebook Contacts'}</span>
                 </button>
+              </div>
+            </div>
+
+            {/* 24-HOUR SENT MEMORY & MODE PANEL */}
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bookmark className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="font-extrabold text-slate-900 text-xs sm:text-sm">
+                    Broadcast Audience Memory (মেসেজ মেমোরি ও রিসেট)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    id="broadcaster-refresh-memory-btn"
+                    onClick={() => loadBroadcastMemory()}
+                    disabled={isLoadingMemory}
+                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Refresh saved broadcast memory from D1"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isLoadingMemory ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="broadcaster-reset-memory-btn"
+                    onClick={handleResetMemory}
+                    disabled={isResettingMemory || totalSavedInMemoryCount === 0}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+                    title="রিসেট করলে মেমোরি ক্লিয়ার হবে এবং পুরাতন + নতুন সবার কাছে মেসেজ যাবে"
+                  >
+                    <RotateCcw className={`w-3.5 h-3.5 ${isResettingMemory ? 'animate-spin' : ''}`} />
+                    <span>{isResettingMemory ? 'Resetting...' : `Reset Memory (${totalSavedInMemoryCount})`}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* LIVE MEMORY COUNTERS */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <span className="block text-[10px] font-bold uppercase text-slate-500">মেমোরিতে সেভ (Saved)</span>
+                  <span className="block text-base font-black text-slate-900 mt-0.5" data-testid="memory-saved-count">
+                    {totalSavedInMemoryCount} জন
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <span className="block text-[10px] font-bold uppercase text-slate-500">২৪ ঘণ্টায় পূর্বে পাঠানো</span>
+                  <span className="block text-base font-black text-amber-700 mt-0.5">
+                    {last24hInMemoryCount} জন
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <span className="block text-[10px] font-bold uppercase text-slate-500">২৪ ঘণ্টায় নতুন (Unsent)</span>
+                  <span className="block text-base font-black text-emerald-700 mt-0.5">
+                    {last24hNewCandidates.length} জন
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-blue-600 text-white border border-blue-700">
+                  <span className="block text-[10px] font-bold uppercase text-blue-100">এখন মেসেজ যাবে</span>
+                  <span className="block text-base font-black mt-0.5" data-testid="memory-will-send-count">
+                    {effectiveSelectedQueue.length} জন
+                  </span>
+                </div>
+              </div>
+
+              {/* MODE TOGGLE: NEW ONLY VS INCLUDE EVERYONE */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    id="broadcaster-mode-new-only-btn"
+                    onClick={() => handleToggleSkipAlreadySent(true)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                      skipAlreadySent
+                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    শুধুমাত্র নতুনদের পাঠান (Skip In-Memory)
+                  </button>
+                  <button
+                    type="button"
+                    id="broadcaster-mode-all-btn"
+                    onClick={() => handleToggleSkipAlreadySent(false)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                      !skipAlreadySent
+                        ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    পুরাতন + নতুন সবাইকে পাঠান (Include Everyone)
+                  </button>
+                </div>
+                <span className="text-[11px] text-slate-600">
+                  {skipAlreadySent
+                    ? skippedSelectedByMemoryCount > 0
+                      ? `মেমোরি থেকে ${skippedSelectedByMemoryCount} জন বাদ দেওয়া হয়েছে।`
+                      : 'রিসেট না করলে পূর্বে পাঠানো কন্টাক্ট বাদ যাবে।'
+                    : 'মেমোরি থাকা সত্ত্বেও সিলেক্ট করা সবার কাছে মেসেজ যাবে।'}
+                </span>
               </div>
             </div>
 
@@ -1556,7 +1874,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                   ) : (
                     filteredAudienceCandidates.map((r) => {
                       const isSelected = selectedRecipientIds.has(r.id);
-                      const isEligible = r.eligibilityStatus === 'eligible_24h' || r.eligibilityStatus === 'eligible_tag';
+                      const inMemory = isRecipientInMemory(r);
 
                       return (
                         <div
@@ -1574,11 +1892,20 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                               className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
                             />
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-bold text-slate-900 truncate">{r.name}</span>
                                 {r.orderNumber && (
                                   <span className="font-mono text-[10px] px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded">
                                     #{r.orderNumber}
+                                  </span>
+                                )}
+                                {inMemory ? (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                                    Sent (In Memory)
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    New
                                   </span>
                                 )}
                               </div>
@@ -1899,14 +2226,15 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                 </div>
                 <input
                   type="range"
-                  min="0.5"
+                  id="broadcaster-min-delay-slider"
+                  min="0"
                   max="15"
                   step="0.5"
                   value={minDelay}
                   onChange={(e) => handleUpdateMinDelay(Number(e.target.value))}
                   className="w-full accent-blue-600 cursor-pointer"
                 />
-                <span className="text-[10px] text-slate-400">Min pause between eligible sends</span>
+                <span className="text-[10px] text-slate-400">Min pause between eligible sends (supports 0.0s)</span>
               </div>
 
               <div className="space-y-1">
@@ -1916,15 +2244,55 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                 </div>
                 <input
                   type="range"
-                  min="1"
+                  id="broadcaster-max-delay-slider"
+                  min="0"
                   max="30"
                   step="0.5"
                   value={maxDelay}
                   onChange={(e) => handleUpdateMaxDelay(Number(e.target.value))}
                   className="w-full accent-blue-600 cursor-pointer"
                 />
-                <span className="text-[10px] text-slate-400">Max pause between eligible sends</span>
+                <span className="text-[10px] text-slate-400">Max pause between eligible sends (supports 0.0s)</span>
               </div>
+            </div>
+
+            {/* QUICK DELAY PRESETS INCLUDING 0s */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-slate-600 text-[11px]">Quick Pacing Presets:</span>
+              <button
+                type="button"
+                id="broadcaster-preset-0s-btn"
+                onClick={() => handleApplyDelayPreset(0, 0)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                  minDelay === 0 && maxDelay === 0
+                    ? 'bg-blue-600 text-white border-blue-700 shadow-2xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                0.0s (Instant / No Delay)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApplyDelayPreset(0.5, 1.5)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                  minDelay === 0.5 && maxDelay === 1.5
+                    ? 'bg-blue-600 text-white border-blue-700 shadow-2xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                0.5s – 1.5s (Fast)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApplyDelayPreset(2.0, 3.0)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                  minDelay === 2.0 && maxDelay === 3.0
+                    ? 'bg-blue-600 text-white border-blue-700 shadow-2xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                2.0s – 3.0s (Balanced)
+              </button>
             </div>
 
             <div className="p-3 bg-blue-50/70 border border-blue-200/60 rounded-xl text-xs text-blue-900 flex items-start gap-2">
@@ -1932,22 +2300,24 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
               <div>
                 <strong className="font-bold">Live Dynamic Pacing Engine:</strong>
                 <p className="text-[11px] text-blue-700 mt-0.5">
-                  For each eligible send, a fresh random delay within this range is selected. Authorized administrators can adjust this range live during an active campaign, and the new range persists in D1 and applies immediately to future sends.
+                  For each eligible send, a fresh random delay within this range is selected (down to 0.0s for instant dispatch). Authorized administrators can adjust this range live during an active campaign, and the new range persists in D1 and applies immediately to future sends.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center justify-between pt-1 flex-wrap gap-2">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={skipDuplicates}
-                  onChange={(e) => setSkipDuplicates(e.target.checked)}
+                  checked={skipAlreadySent}
+                  onChange={(e) => handleToggleSkipAlreadySent(e.target.checked)}
                   className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
                 />
-                <span>Skip duplicate recipients who received messages in last 7 days</span>
+                <span>পূর্বে মেসেজ পাওয়া অডিয়েন্স বাদ দিন (Skip recipients saved in memory — send to new only)</span>
               </label>
-              <span className="text-[11px] text-slate-400">Rate Limit Protection</span>
+              <span className="text-[11px] text-slate-500 font-semibold">
+                মেমোরি: {totalSavedInMemoryCount} জন সেভ
+              </span>
             </div>
 
 
@@ -1958,11 +2328,11 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                   type="button"
                   id="broadcaster-start-btn"
                   onClick={handleStartCampaign}
-                  disabled={selectedRecipientIds.size === 0}
+                  disabled={effectiveSelectedQueue.length === 0}
                   className="flex-1 py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-98"
                 >
                   <Play className="w-4 h-4 fill-white" />
-                  <span>Start Campaign ({selectedRecipientIds.size} Queued)</span>
+                  <span>Start Campaign ({effectiveSelectedQueue.length} Queued)</span>
                 </button>
               ) : campaignStatus === 'running' ? (
                 <>
