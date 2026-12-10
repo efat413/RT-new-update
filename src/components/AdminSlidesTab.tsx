@@ -294,7 +294,7 @@ export const AdminSlidesTab: React.FC<AdminSlidesTabProps> = ({
         <div>
           <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
             <Sliders className="w-5 h-5 text-rose-600" />
-            Hero Carousel Slide Management (স্লাইডার ব্যানার)
+            Hero Carousel Slide Management
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Arrange banner order via drag-and-drop or position buttons. Master ratio is strictly <strong>5:2 (1200 × 480 px)</strong>.
@@ -380,7 +380,7 @@ export const AdminSlidesTab: React.FC<AdminSlidesTabProps> = ({
             </div>
             <div>
               <p className="text-xs font-bold text-amber-950">
-                Unsaved Banner Order (স্লাইডার ক্রম সংরক্ষিত নয়)
+                Unsaved Banner Order
               </p>
               <p className="text-[11px] text-amber-700">
                 You changed the slide order. Click <strong>Save Order</strong> to persist changes to the database and storefront.
@@ -656,7 +656,7 @@ export const AdminSlidesTab: React.FC<AdminSlidesTabProps> = ({
               {/* Visibility Status Switch */}
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
                 <div>
-                  <span className="block text-xs font-bold text-slate-800">Banner Visibility (হোমপেজ প্রদর্শন)</span>
+                  <span className="block text-xs font-bold text-slate-800">Banner Visibility</span>
                   <span className="text-[11px] text-slate-500">Active banners are displayed on the public storefront hero slider.</span>
                 </div>
                 <button

@@ -67,6 +67,7 @@ process.env.COURIER_WEBHOOK_SECRET = process.env.COURIER_WEBHOOK_SECRET || 'dev-
 
 function localApiDevPlugin(): Plugin {
   const SETTINGS_FILE = path.resolve(import.meta.dirname || '.', '.dev-settings.json');
+  const PREVIEW_ADMIN_FILE = path.resolve(import.meta.dirname || '.', '.dev-preview-admin.json');
 
   // In-memory dev collections initialized from seed data
   let devOrders: any[] = INITIAL_ORDERS.map((o) => {
@@ -420,6 +421,79 @@ function localApiDevPlugin(): Plugin {
   devStaffAccounts.forEach((acc) => {
     devUserPasswordHashes.set(acc.email.toLowerCase(), SEED_ADMIN_HASH);
   });
+
+  let hasCustomPreviewPassword = false;
+  const applyPreviewAdminCredential = (targetEmail: string, passwordHash: string) => {
+    const normalized = (targetEmail || '').trim().toLowerCase();
+    devSuperAdminEmails.forEach((email) => {
+      devUserPasswordHashes.set(email, passwordHash);
+    });
+    devUserPasswordHashes.set('admin', passwordHash);
+    devUserPasswordHashes.set('superadmin', passwordHash);
+
+    if (normalized) {
+      devUserPasswordHashes.set(normalized, passwordHash);
+      if (normalized !== 'admin' && normalized !== 'superadmin') {
+        if (!devSuperAdminEmails.includes(normalized)) {
+          devSuperAdminEmails.unshift(normalized);
+        }
+        const existingUser = devUsers.find(
+          (u) => u.email?.toLowerCase() === normalized || u.id?.toLowerCase() === normalized
+        );
+        if (existingUser) {
+          existingUser.role = 'super_admin';
+          existingUser.status = 'active';
+          existingUser.is_active = 1;
+          existingUser.permissions = {
+            ...(existingUser.permissions || {}),
+            canManageOrders: true,
+            canManageProducts: true,
+            canManageCategories: true,
+            canManageAccounts: true,
+            canManageSettings: true,
+          };
+          if (existingUser.id) {
+            devUserPasswordHashes.set(existingUser.id.toLowerCase(), passwordHash);
+          }
+        } else {
+          devUsers.unshift({
+            id: 'preview-super-admin',
+            name: 'Super Administrator',
+            email: normalized,
+            role: 'super_admin',
+            status: 'active',
+            is_active: 1,
+            permissions: {
+              canManageOrders: true,
+              canManageProducts: true,
+              canManageCategories: true,
+              canManageAccounts: true,
+              canManageSettings: true,
+            },
+            phone: '01800000000',
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+    hasCustomPreviewPassword = true;
+  };
+
+  try {
+    if (fs.existsSync(PREVIEW_ADMIN_FILE)) {
+      const rawPreviewAdmin = JSON.parse(fs.readFileSync(PREVIEW_ADMIN_FILE, 'utf-8'));
+      if (
+        rawPreviewAdmin &&
+        typeof rawPreviewAdmin.passwordHash === 'string' &&
+        rawPreviewAdmin.passwordHash.startsWith('pbkdf2:')
+      ) {
+        applyPreviewAdminCredential(
+          typeof rawPreviewAdmin.email === 'string' ? rawPreviewAdmin.email : devSuperAdminEmails[0] || '',
+          rawPreviewAdmin.passwordHash
+        );
+      }
+    }
+  } catch {}
 
   const computeDevPasswordSig = (hash: string): string => {
     if (!hash) return '';
@@ -1875,6 +1949,63 @@ function localApiDevPlugin(): Plugin {
             ordersCount: devOrders.length,
             timestamp: new Date().toISOString(),
           }));
+        }
+
+        // PREVIEW-ONLY ADMIN PASSWORD SETUP (Never compiled into Cloudflare production bundle)
+        if (url.pathname === '/api/preview/admin-setup' && method === 'GET') {
+          res.statusCode = 200;
+          return res.end(JSON.stringify({
+            success: true,
+            isPreview: true,
+            hasCustomPassword: hasCustomPreviewPassword,
+            defaultAdminEmail: devSuperAdminEmails[0] || 'cmt413uec@gmail.com',
+            adminEmails: devSuperAdminEmails,
+          }));
+        }
+
+        if (url.pathname === '/api/preview/admin-setup' && method === 'POST') {
+          return readBody(async (body) => {
+            const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
+            if (!rawPassword || rawPassword.length < MIN_PASSWORD_LENGTH) {
+              res.statusCode = 400;
+              return res.end(JSON.stringify({
+                success: false,
+                error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`,
+              }));
+            }
+
+            const requestedEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+            const targetEmail = requestedEmail || devSuperAdminEmails[0] || 'cmt413uec@gmail.com';
+            const newHashed = await hashPassword(rawPassword);
+
+            applyPreviewAdminCredential(targetEmail, newHashed);
+            // Clear any earlier failed-attempt lockouts in preview so immediate login succeeds
+            devRateLimits.clear();
+
+            try {
+              fs.writeFileSync(
+                PREVIEW_ADMIN_FILE,
+                JSON.stringify(
+                  {
+                    email: targetEmail,
+                    passwordHash: newHashed,
+                    updatedAt: new Date().toISOString(),
+                  },
+                  null,
+                  2
+                ),
+                'utf-8'
+              );
+            } catch {}
+
+            res.statusCode = 200;
+            return res.end(JSON.stringify({
+              success: true,
+              isPreview: true,
+              email: targetEmail,
+              message: 'Preview admin password saved.',
+            }));
+          });
         }
 
         // AUTHENTICATION ROUTES (Development D1 Emulation)

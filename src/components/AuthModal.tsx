@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Lock,
@@ -14,6 +14,9 @@ import {
   ArrowRight,
   ShoppingBag,
   RefreshCw,
+  KeyRound,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { UserRole, MIN_PASSWORD_LENGTH } from '../types';
@@ -51,12 +54,129 @@ export const AuthModal: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  // Preview-only admin password setup state (only enabled when Vite dev middleware responds with isPreview: true)
+  const [isPreviewAvailable, setIsPreviewAvailable] = useState(false);
+  const [isPreviewSetupOpen, setIsPreviewSetupOpen] = useState(false);
+  const [previewEmail, setPreviewEmail] = useState('');
+  const [previewPassword, setPreviewPassword] = useState('');
+  const [previewConfirmPassword, setPreviewConfirmPassword] = useState('');
+  const [showPreviewPassword, setShowPreviewPassword] = useState(false);
+  const [isSubmittingPreviewSetup, setIsSubmittingPreviewSetup] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthModalOpen) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/preview/admin-setup', {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          credentials: 'same-origin',
+        });
+        if (!res.ok) return;
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return;
+        const data = await res.json();
+        if (!cancelled && data?.success === true && data?.isPreview === true) {
+          setIsPreviewAvailable(true);
+          if (typeof data.defaultAdminEmail === 'string' && data.defaultAdminEmail) {
+            setPreviewEmail((prev) => prev || data.defaultAdminEmail);
+            setEmailOrUsername((prev) => prev || data.defaultAdminEmail);
+          }
+        }
+      } catch {
+        // Not in Vite preview environment; keep hidden
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthModalOpen]);
+
   if (!isAuthModalOpen) return null;
 
   const handleClose = () => {
     setErrorMessage('');
     setSuccessMessage('');
+    setIsPreviewSetupOpen(false);
+    setPreviewPassword('');
+    setPreviewConfirmPassword('');
     setIsAuthModalOpen(false);
+  };
+
+  const handlePreviewAdminSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    setSuccessMessage('');
+
+    const targetEmail = previewEmail.trim().toLowerCase();
+    const trimmedPass = previewPassword.trim();
+    const trimmedConfirm = previewConfirmPassword.trim();
+
+    if (!targetEmail) {
+      setErrorMessage('Please enter an admin email or username.');
+      return;
+    }
+
+    if (!trimmedPass || trimmedPass.length < MIN_PASSWORD_LENGTH) {
+      setErrorMessage(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+      return;
+    }
+
+    if (trimmedPass !== trimmedConfirm) {
+      setErrorMessage('Passwords do not match. Please verify your confirm password.');
+      return;
+    }
+
+    setIsSubmittingPreviewSetup(true);
+    try {
+      const setupRes = await fetch('/api/preview/admin-setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          email: targetEmail,
+          password: trimmedPass,
+        }),
+      });
+      const setupData = await setupRes.json().catch(() => ({}));
+      if (!setupRes.ok || !setupData?.success) {
+        setErrorMessage(setupData?.error || 'Failed to save preview admin password.');
+        return;
+      }
+
+      const resolvedEmail = setupData.email || targetEmail;
+      setEmailOrUsername(resolvedEmail);
+      setPassword(trimmedPass);
+
+      const loginRes = await loginUser(resolvedEmail, trimmedPass);
+      if (loginRes.success && loginRes.user) {
+        const isPrivilegedAdmin =
+          loginRes.user.role === 'super_admin' ||
+          loginRes.user.role === 'admin' ||
+          loginRes.user.role === 'sub_admin';
+
+        setPreviewPassword('');
+        setPreviewConfirmPassword('');
+        setIsPreviewSetupOpen(false);
+
+        if (isPrivilegedAdmin) {
+          setCurrentView('admin');
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', '/admin');
+          }
+          handleClose();
+          return;
+        }
+      }
+
+      setSuccessMessage('Preview admin password saved! You can now sign in above.');
+      setIsPreviewSetupOpen(false);
+    } catch {
+      setErrorMessage('Unable to save preview admin password right now.');
+    } finally {
+      setIsSubmittingPreviewSetup(false);
+    }
   };
 
   const handleForgotPassword = async (e: React.FormEvent) => {
@@ -283,75 +403,198 @@ export const AuthModal: React.FC = () => {
         {/* Form Body with Scroll */}
         <div className="p-5 pt-1 overflow-y-auto space-y-4">
           {authModalMode === 'login' ? (
-            <form id="login-form" onSubmit={handleLogin} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Email Address
-                </label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                  <input
-                    id="login-email-input"
-                    type="text"
-                    required
-                    value={emailOrUsername}
-                    onChange={(e) => setEmailOrUsername(e.target.value)}
-                    placeholder="you@gmail.com"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
-                  />
+            <>
+              <form id="login-form" onSubmit={handleLogin} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      id="login-email-input"
+                      type="text"
+                      required
+                      value={emailOrUsername}
+                      onChange={(e) => setEmailOrUsername(e.target.value)}
+                      placeholder="you@gmail.com"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                  <input
-                    id="login-password-input"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
-                    className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
-                  />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      id="login-password-input"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      aria-label="Toggle password visibility"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
                   <button
+                    id="forgot-password-link"
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    aria-label="Toggle password visibility"
+                    onClick={() => {
+                      setAuthModalMode('forgot-password');
+                      setErrorMessage('');
+                      setSuccessMessage('');
+                    }}
+                    className="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    Forgot Password?
                   </button>
                 </div>
-              </div>
 
-              <div className="flex justify-end">
                 <button
-                  id="forgot-password-link"
-                  type="button"
-                  onClick={() => {
-                    setAuthModalMode('forgot-password');
-                    setErrorMessage('');
-                    setSuccessMessage('');
-                  }}
-                  className="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
+                  id="submit-login-btn"
+                  type="submit"
+                  disabled={isLoggingIn}
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2 mt-2 disabled:opacity-50"
                 >
-                  Forgot Password?
+                  <span>{isLoggingIn ? 'Signing In...' : 'Sign In'}</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-              </div>
+              </form>
 
-              <button
-                id="submit-login-btn"
-                type="submit"
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2 mt-2"
-              >
-                <span>Sign In</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </form>
+              {isPreviewAvailable && (
+                <div className="pt-3 border-t border-slate-100">
+                  <button
+                    id="toggle-preview-admin-setup-btn"
+                    type="button"
+                    onClick={() => {
+                      setIsPreviewSetupOpen((prev) => !prev);
+                      setErrorMessage('');
+                      setSuccessMessage('');
+                    }}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200 text-amber-900 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Preview Mode: Set Up Admin Password</span>
+                    </span>
+                    {isPreviewSetupOpen ? (
+                      <ChevronUp className="w-4 h-4 text-amber-700 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-amber-700 shrink-0" />
+                    )}
+                  </button>
+
+                  {isPreviewSetupOpen && (
+                    <form
+                      id="preview-admin-setup-form"
+                      onSubmit={handlePreviewAdminSetup}
+                      className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 animate-fadeIn"
+                    >
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        Set a temporary admin password for this AI Studio preview only (your live Cloudflare database and files remain untouched).
+                      </p>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Admin Email
+                        </label>
+                        <div className="relative">
+                          <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                          <input
+                            id="preview-setup-email-input"
+                            type="text"
+                            required
+                            value={previewEmail}
+                            onChange={(e) => setPreviewEmail(e.target.value)}
+                            placeholder="cmt413uec@gmail.com"
+                            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          New Preview Password (min 8 characters)
+                        </label>
+                        <div className="relative">
+                          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                          <input
+                            id="preview-setup-password-input"
+                            type={showPreviewPassword ? 'text' : 'password'}
+                            required
+                            minLength={MIN_PASSWORD_LENGTH}
+                            value={previewPassword}
+                            onChange={(e) => setPreviewPassword(e.target.value)}
+                            placeholder="Create preview password"
+                            className="w-full pl-9 pr-10 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPreviewPassword(!showPreviewPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            aria-label="Toggle preview password visibility"
+                          >
+                            {showPreviewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Confirm Password
+                        </label>
+                        <div className="relative">
+                          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                          <input
+                            id="preview-setup-confirm-password-input"
+                            type={showPreviewPassword ? 'text' : 'password'}
+                            required
+                            minLength={MIN_PASSWORD_LENGTH}
+                            value={previewConfirmPassword}
+                            onChange={(e) => setPreviewConfirmPassword(e.target.value)}
+                            placeholder="Confirm preview password"
+                            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        id="submit-preview-setup-btn"
+                        type="submit"
+                        disabled={isSubmittingPreviewSetup}
+                        className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSubmittingPreviewSetup ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Setting Up & Signing In...</span>
+                          </>
+                        ) : (
+                          <>
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>Set Password & Open Admin Panel</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+            </>
           ) : authModalMode === 'signup' ? (
             <form id="signup-form" onSubmit={handleRegister} className="space-y-3">
               <div>

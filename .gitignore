@@ -12,6 +12,7 @@ coverage/
 .dev.vars.*
 !.dev.vars.example
 .dev-settings.json
+.dev-preview-admin.json
 cloudflare-deployment/
 cloudflare-deployment.zip
 public/cloudflare-deployment.zip

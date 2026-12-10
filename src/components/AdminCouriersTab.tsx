@@ -1100,7 +1100,7 @@ export const AdminCouriersTab: React.FC<AdminCouriersTabProps> = ({
               <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-200/90 space-y-3">
                 <div className="flex items-center gap-2 text-rose-950 font-bold text-xs">
                   <Webhook className="w-4 h-4 text-rose-600" />
-                  <span>Webhook Notification On Add (নতুন কুরিয়ার যোগ হলে নোটিফিকেশন)</span>
+                  <span>Webhook Notification On Add</span>
                 </div>
                 <p className="text-[11px] text-rose-900/80 leading-relaxed">
                   Provide an optional direct webhook endpoint to automatically receive an HTTP POST event with the complete courier payload whenever this courier is created or updated.
@@ -1241,7 +1241,7 @@ export const AdminCouriersTab: React.FC<AdminCouriersTabProps> = ({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-800 flex items-center gap-1.5">
                     <Zap className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Quick Endpoint Presets (সহজ সেটআপ)</span>
+                    <span>Quick Endpoint Presets</span>
                   </span>
                   <span className="text-[10px] text-slate-500">Click to auto-fill</span>
                 </div>
@@ -1340,7 +1340,7 @@ export const AdminCouriersTab: React.FC<AdminCouriersTabProps> = ({
               {/* Subscribed Events Checklist */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Subscribe to Events (কোন কোন ঘটনায় ওয়েবহুক ট্রিগার হবে)
+                  Subscribe to Events
                 </label>
                 <div className="space-y-2 bg-slate-50 p-3 rounded-2xl border border-slate-200">
                   <label className="flex items-center gap-2 cursor-pointer p-1.5 rounded-lg hover:bg-white/80 transition-colors">

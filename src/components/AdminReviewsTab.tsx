@@ -693,15 +693,15 @@ export const AdminReviewsTab: React.FC<AdminReviewsTabProps> = ({
   const getRatingDescription = (r: number) => {
     switch (r) {
       case 5:
-        return '5 Stars - Excellent / অসাধারণ';
+        return '5 Stars - Excellent';
       case 4:
-        return '4 Stars - Very Good / খুব ভালো';
+        return '4 Stars - Very Good';
       case 3:
-        return '3 Stars - Good / ভালো';
+        return '3 Stars - Good';
       case 2:
-        return '2 Stars - Fair / মোটামুটি';
+        return '2 Stars - Fair';
       case 1:
-        return '1 Star - Poor / সন্তোষজনক নয়';
+        return '1 Star - Poor';
       default:
         return `${r} Stars`;
     }

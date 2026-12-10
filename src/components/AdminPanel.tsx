@@ -4831,7 +4831,7 @@ const AdminPanelContent: React.FC = () => {
                   </div>
                   <div>
                     <h4 className="font-bold text-sm text-amber-950">
-                      {products.filter((p) => p.stock <= 5).length} Products Running Low on Stock! (স্টক প্রায় শেষ)
+                      {products.filter((p) => p.stock <= 5).length} Products Running Low on Stock!
                     </h4>
                     <p className="text-xs text-amber-800 mt-0.5">
                       Restock inventory directly below with 1-click increment buttons (+5, +10, +25, +50) or custom count.
@@ -5951,7 +5951,7 @@ const AdminPanelContent: React.FC = () => {
                           announcementText: e.target.value,
                         }));
                       }}
-                      placeholder="e.g. 🚚 সারাদেশে ফ্রি ডেলিভারি চলছে! or 🌟 Flash Sale Active!"
+                      placeholder="e.g. 🚚 Free Nationwide Delivery Active! or 🌟 Flash Sale Active!"
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:ring-2 focus:ring-rose-500 focus:bg-white transition-all resize-y"
                     />
                     <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px]">
@@ -7703,7 +7703,7 @@ const AdminPanelContent: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <label htmlFor="modal-courier-select" className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                     <Truck className="w-4 h-4 text-emerald-600" />
-                    <span>1. Select Courier Service (কুরিয়ার সার্ভিস নির্বাচন করুন) *</span>
+                    <span>1. Select Courier Service *</span>
                   </label>
                   <span className="text-[10px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded-full border border-slate-200">
                     {courierConfigs.length} couriers available
@@ -7847,7 +7847,7 @@ const AdminPanelContent: React.FC = () => {
               {/* 2. Delivery Type Selection */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  1. Delivery Service Type (ডেলিভারির ধরন)
+                  1. Delivery Service Type
                 </label>
                 <div className="grid grid-cols-2 gap-3">
                   <button
@@ -7891,7 +7891,7 @@ const AdminPanelContent: React.FC = () => {
               {/* 2. Recipient Information */}
               <div className="space-y-3 pt-3 border-t border-slate-100">
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  2. Recipient Information (গ্রাহকের তথ্য)
+                  2. Recipient Information
                 </label>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -7997,7 +7997,7 @@ const AdminPanelContent: React.FC = () => {
               {/* 3. Parcel Details */}
               <div className="space-y-3 pt-3 border-t border-slate-100">
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  3. Parcel &amp; Payment Specifications (পার্সেল ও পেমেন্ট বিবরণী)
+                  3. Parcel &amp; Payment Specifications
                 </label>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

@@ -92,8 +92,8 @@ const TEMPLATE_PRESETS: MessagePreset[] = [
     tag: 'POST_PURCHASE_UPDATE',
     description: 'Complies with Meta Post-Purchase Update tag. Notifies customer of confirmed order and estimated dispatch.',
     variations: [
-      'প্রিয় {name}, রঙধনু ট্রেড এ আপনার অর্ডার #{order_number} সফলভাবে গ্রহণ করা হয়েছে! খুব শীঘ্রই আমাদের প্রতিনিধি পার্সেলটি কুরিয়ারে বুক করবেন। যেকোনো তথ্যে কল করুন: {phone}।',
-      'সালাম {name}! রঙধনু ট্রেড থেকে আপনার অর্ডার #{order_number} নিশ্চিত হয়েছে। আপনার বিশ্বস্ততায় আমরা আনন্দিত। শুভকামনা!',
+      'Dear {name}, your order #{order_number} at Rongdhonu Trade has been successfully received! Our team will book your parcel with the courier shortly. For any inquiries, call: {phone}.',
+      'Hello {name}! Your order #{order_number} from Rongdhonu Trade is confirmed. Thank you for trusting and shopping with us!',
       'Hello {name}! Your order #{order_number} with Rongdhonu Trade has been confirmed and is being packaged with care. Thank you for shopping with us!',
     ],
   },
@@ -103,8 +103,8 @@ const TEMPLATE_PRESETS: MessagePreset[] = [
     tag: 'NONE',
     description: 'Requires interaction within last 24 hours. Friendly reminder for customers who inquired about a product.',
     variations: [
-      'প্রিয় {name}, আপনি রঙধনু ট্রেড এ যে পণ্যটি খুঁজছিলেন তা এখনো স্টকে আছে! আজ অর্ডার কনফার্ম করলে পাচ্ছেন দ্রুত ডেলিভারি। বিস্তারিত জানতে এখানে রিপ্লাই করুন।',
-      'হ্যালো {name}! আপনার পছন্দের পণ্যটি দ্রুত ফুরিয়ে যাচ্ছে। কোনো প্রশ্ন বা ডিসকাউন্ট কোড প্রয়োজন হলে আমাদের জানান!',
+      'Dear {name}, the item you were looking for at Rongdhonu Trade is still in stock! Confirm your order today for fast delivery. Reply here for more details.',
+      'Hello {name}! Your favorite product is selling out fast. Let us know if you have any questions or need a discount code!',
       'Hey {name}, your selected items at Rongdhonu Trade are waiting for you. Reply to this message if you need assistance completing your order.',
     ],
   },
@@ -114,8 +114,8 @@ const TEMPLATE_PRESETS: MessagePreset[] = [
     tag: 'NONE',
     description: 'Requires active 24-hour window. Shares VIP voucher with highly engaged customers.',
     variations: [
-      'অভিনন্দন {name}! রঙধনু ট্রেড এর সম্মানিত কাস্টমার হিসেবে আপনার জন্য স্পেশাল ভাউচার কোড: {discount_code}। চেকআউটে ব্যবহার করে বিশেষ ছাড় উপভোগ করুন!',
-      'প্রিয় {name}, আমাদের সাথে থাকার জন্য ধন্যবাদ! পরবর্তী অর্ডারে বিশেষ ছাড় পেতে ব্যবহার করুন কুপন কোড: {discount_code}। শুভ শপিং!',
+      'Congratulations {name}! As a valued customer of Rongdhonu Trade, here is your special voucher code: {discount_code}. Apply it at checkout to enjoy an exclusive discount!',
+      'Dear {name}, thank you for staying with us! Use coupon code {discount_code} to get a special discount on your next order. Happy shopping!',
     ],
   },
   {
@@ -124,7 +124,7 @@ const TEMPLATE_PRESETS: MessagePreset[] = [
     tag: 'ACCOUNT_UPDATE',
     description: 'Complies with Meta Account Update tag. Notifies customer of critical account or loyalty balance change.',
     variations: [
-      'প্রিয় {name}, রঙধনু ট্রেড অ্যাকাউন্টে আপনার প্রোফাইল তথ্য বা পাসওয়ার্ড নিরাপত্তা সংক্রান্ত নোটিশ আপডেট করা হয়েছে। বিস্তারিত জানতে অ্যাকাউন্টে লগইন করুন।',
+      'Dear {name}, your profile details or password security notice on your Rongdhonu Trade account has been updated. Please log in to your account for details.',
       'Hello {name}, this is an account security notification regarding your registered profile at Rongdhonu Trade. If this was not you, please contact support immediately.',
     ],
   },
@@ -773,9 +773,9 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
 
   // Personalized preview text
   const previewMessage = useMemo(() => {
-    const firstVar = parsedVariations[0] || 'প্রিয় {name}, রঙধনু ট্রেড এ আপনাকে স্বাগতম!';
+    const firstVar = parsedVariations[0] || 'Dear {name}, welcome to Rongdhonu Trade!';
     return firstVar
-      .replace(/{name}/g, sampleRecipient.name || 'সম্মানিত ক্রেতা')
+      .replace(/{name}/g, sampleRecipient.name || 'Valued Customer')
       .replace(/{order_number}/g, sampleRecipient.orderNumber || 'RT-99201')
       .replace(/{phone}/g, settings?.phone || settings?.footer?.supportPhone || '01518739561')
       .replace(/{discount_code}/g, 'RONGDHONU10')
@@ -1107,8 +1107,8 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
         );
         showNotification(
           'success',
-          'মেমোরি রিসেট সম্পন্ন (Memory Reset)',
-          `মেমোরি থেকে ${res.clearedCount ?? previousCount} জনের তথ্য মুছে ফেলা হয়েছে। এখন পুরাতন ও নতুন সবার কাছে মেসেজ যাবে।`
+          'Memory Reset Complete',
+          `Cleared ${res.clearedCount ?? previousCount} recipient(s) from memory. Both previous and new contacts can now receive your next broadcast.`
         );
       } else {
         showNotification('error', 'Memory Reset Failed', res.error || 'Could not reset broadcast memory.');
@@ -1140,8 +1140,8 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
     if (queue.length === 0) {
       showNotification(
         'info',
-        'সবাইকে আগেই মেসেজ পাঠানো হয়েছে',
-        'সিলেক্ট করা সব ব্যবহারকারী মেমোরিতে সেভ আছে। পুরাতনদের কাছেও পাঠাতে চাইলে "Reset Memory" বাটনে ক্লিক করুন অথবা "সবাইকে পাঠান" অপশন বেছে নিন।'
+        'All Selected Recipients Already Messaged',
+        'All selected recipients are saved in broadcast memory. To message everyone again, click "Reset Memory" or choose "Send to Everyone (Old + New)".'
       );
       return;
     }
@@ -1610,7 +1610,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                 </span>
                 <span className="text-slate-300">•</span>
                 <span className="font-semibold text-blue-700">
-                  মেসেজ যাবে (Will Send): <strong>{effectiveSelectedQueue.length}</strong>
+                  Will Send: <strong>{effectiveSelectedQueue.length}</strong>
                 </span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1632,7 +1632,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                           : `Selected all ${target24h.length} Last 24 Hours contact(s).`
                       );
                     } else if (last24hCandidates.length > 0 && skipAlreadySent) {
-                      showNotification('info', 'সবাই মেমোরিতে সেভ আছে', 'গত ২৪ ঘণ্টার সব কন্টাক্টকে আগেই মেসেজ পাঠানো হয়েছে। রিসেট মেমোরি বাটনে ক্লিক করলে সবার কাছে আবার যাবে।');
+                      showNotification('info', 'All Contacts Saved in Memory', 'All contacts from the last 24 hours have already been messaged. Click "Reset Memory" to send to everyone again.');
                     }
                   }}
                   className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] cursor-pointer shadow-2xs flex items-center gap-1"
@@ -1675,7 +1675,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Bookmark className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span className="font-extrabold text-slate-900 text-xs sm:text-sm">
-                    Broadcast Audience Memory (মেসেজ মেমোরি ও রিসেট)
+                    Broadcast Audience Memory &amp; Reset
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1696,7 +1696,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                     onClick={handleResetMemory}
                     disabled={isResettingMemory || totalSavedInMemoryCount === 0}
                     className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
-                    title="রিসেট করলে মেমোরি ক্লিয়ার হবে এবং পুরাতন + নতুন সবার কাছে মেসেজ যাবে"
+                    title="Resetting clears saved memory so both previous and new contacts can receive messages again"
                   >
                     <RotateCcw className={`w-3.5 h-3.5 ${isResettingMemory ? 'animate-spin' : ''}`} />
                     <span>{isResettingMemory ? 'Resetting...' : `Reset Memory (${totalSavedInMemoryCount})`}</span>
@@ -1707,27 +1707,27 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
               {/* LIVE MEMORY COUNTERS */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                  <span className="block text-[10px] font-bold uppercase text-slate-500">মেমোরিতে সেভ (Saved)</span>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500">Saved in Memory</span>
                   <span className="block text-base font-black text-slate-900 mt-0.5" data-testid="memory-saved-count">
-                    {totalSavedInMemoryCount} জন
+                    {totalSavedInMemoryCount} {totalSavedInMemoryCount === 1 ? 'contact' : 'contacts'}
                   </span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                  <span className="block text-[10px] font-bold uppercase text-slate-500">২৪ ঘণ্টায় পূর্বে পাঠানো</span>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500">Sent in Last 24h</span>
                   <span className="block text-base font-black text-amber-700 mt-0.5">
-                    {last24hInMemoryCount} জন
+                    {last24hInMemoryCount} {last24hInMemoryCount === 1 ? 'contact' : 'contacts'}
                   </span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                  <span className="block text-[10px] font-bold uppercase text-slate-500">২৪ ঘণ্টায় নতুন (Unsent)</span>
+                  <span className="block text-[10px] font-bold uppercase text-slate-500">New in Last 24h (Unsent)</span>
                   <span className="block text-base font-black text-emerald-700 mt-0.5">
-                    {last24hNewCandidates.length} জন
+                    {last24hNewCandidates.length} {last24hNewCandidates.length === 1 ? 'contact' : 'contacts'}
                   </span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-blue-600 text-white border border-blue-700">
-                  <span className="block text-[10px] font-bold uppercase text-blue-100">এখন মেসেজ যাবে</span>
+                  <span className="block text-[10px] font-bold uppercase text-blue-100">Will Send Now</span>
                   <span className="block text-base font-black mt-0.5" data-testid="memory-will-send-count">
-                    {effectiveSelectedQueue.length} জন
+                    {effectiveSelectedQueue.length} {effectiveSelectedQueue.length === 1 ? 'contact' : 'contacts'}
                   </span>
                 </div>
               </div>
@@ -1745,7 +1745,7 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                         : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                     }`}
                   >
-                    শুধুমাত্র নতুনদের পাঠান (Skip In-Memory)
+                    Send to New Only (Skip In-Memory)
                   </button>
                   <button
                     type="button"
@@ -1757,15 +1757,15 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                         : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                     }`}
                   >
-                    পুরাতন + নতুন সবাইকে পাঠান (Include Everyone)
+                    Send to Everyone (Old + New)
                   </button>
                 </div>
                 <span className="text-[11px] text-slate-600">
                   {skipAlreadySent
                     ? skippedSelectedByMemoryCount > 0
-                      ? `মেমোরি থেকে ${skippedSelectedByMemoryCount} জন বাদ দেওয়া হয়েছে।`
-                      : 'রিসেট না করলে পূর্বে পাঠানো কন্টাক্ট বাদ যাবে।'
-                    : 'মেমোরি থাকা সত্ত্বেও সিলেক্ট করা সবার কাছে মেসেজ যাবে।'}
+                      ? `${skippedSelectedByMemoryCount} previously messaged ${skippedSelectedByMemoryCount === 1 ? 'contact' : 'contacts'} skipped from memory.`
+                      : 'Previously messaged contacts will be skipped unless you reset memory.'
+                    : 'Selected contacts will be messaged regardless of saved memory.'}
                 </span>
               </div>
             </div>
@@ -2313,10 +2313,10 @@ export const AdminFacebookBroadcasterTab: React.FC = () => {
                   onChange={(e) => handleToggleSkipAlreadySent(e.target.checked)}
                   className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
                 />
-                <span>পূর্বে মেসেজ পাওয়া অডিয়েন্স বাদ দিন (Skip recipients saved in memory — send to new only)</span>
+                <span>Skip previously messaged audience (send to new recipients only)</span>
               </label>
               <span className="text-[11px] text-slate-500 font-semibold">
-                মেমোরি: {totalSavedInMemoryCount} জন সেভ
+                Memory: {totalSavedInMemoryCount} saved
               </span>
             </div>
 
