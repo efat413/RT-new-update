@@ -6283,13 +6283,22 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         const authRes = await requireAuth(request, env);
         if (authRes.errorResponse || !authRes.auth) {
           await rollbackOrderRateLimit(clientIp, env.DB);
-          return (
+          const errResp =
             authRes.errorResponse ||
             jsonResponse(
               { success: false, error: 'Unauthorized: Authentication required.' },
               401
-            )
-          );
+            );
+          if (errResp.status === 401) {
+            const headers = new Headers(errResp.headers);
+            headers.set('Set-Cookie', buildAuthCookieHeader(request, '', 0, env));
+            return new Response(errResp.body, {
+              status: errResp.status,
+              statusText: errResp.statusText,
+              headers,
+            });
+          }
+          return errResp;
         }
         authenticatedDbUser = authRes.auth.dbUser;
         verifiedTokenUser = authRes.auth.tokenUser;

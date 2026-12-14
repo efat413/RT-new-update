@@ -1575,12 +1575,10 @@ function localApiDevPlugin(): Plugin {
     };
   };
 
-  return {
-    name: 'local-api-dev-middleware',
-    configureServer(server) {
-      server.middlewares.use(async (req, res, next) => {
-        try {
-          (req as any).res = res;
+  const registerApiMiddleware = (middlewares: any) => {
+    middlewares.use(async (req: any, res: any, next: any) => {
+      try {
+        (req as any).res = res;
           const url = new URL(req.url || '/', 'http://localhost');
           const method = (req.method || 'GET').toUpperCase();
 
@@ -1821,7 +1819,7 @@ function localApiDevPlugin(): Plugin {
           res.setHeader('Access-Control-Allow-Origin', devCorsOrigin);
           res.setHeader('Access-Control-Allow-Credentials', 'true');
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Cache-Control, X-Webhook-Signature, X-Webhook-Secret, X-Signature, X-Timestamp, Api-Key, Secret-Key');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Cache-Control, Idempotency-Key, X-Idempotency-Key, X-Webhook-Signature, X-Webhook-Secret, X-Signature, X-Timestamp, Api-Key, Secret-Key');
         }
 
         if (method === 'OPTIONS') {
@@ -4999,6 +4997,9 @@ function localApiDevPlugin(): Plugin {
               if (rawDevToken) {
                 const devAuth = requireDevAuth(req);
                 if (devAuth.error) {
+                  if (devAuth.error.status === 401) {
+                    res.setHeader('Set-Cookie', buildDevAuthCookie('', 0));
+                  }
                   res.statusCode = devAuth.error.status;
                   return res.end(JSON.stringify(devAuth.error.body));
                 }
@@ -8385,7 +8386,16 @@ function localApiDevPlugin(): Plugin {
         return sendDevError(res, { status: 500, body: { success: false, error: 'Internal server error.' } });
       }
     });
-  },
+  };
+
+  return {
+    name: 'local-api-dev-middleware',
+    configureServer(server) {
+      registerApiMiddleware(server.middlewares);
+    },
+    configurePreviewServer(server) {
+      registerApiMiddleware(server.middlewares);
+    },
     transformIndexHtml(html: string, ctx: any) {
       try {
         const reqUrl = ctx.originalUrl || ctx.url || '';
@@ -8431,7 +8441,7 @@ function localApiDevPlugin(): Plugin {
 export default defineConfig(() => {
   return {
     base: '/',
-    plugins: [react(), tailwindcss(), { ...localApiDevPlugin(), apply: 'serve' }],
+    plugins: [react(), tailwindcss(), localApiDevPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname || '.', '.'),
@@ -8443,6 +8453,11 @@ export default defineConfig(() => {
       allowedHosts: true as const,
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    preview: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true as const,
     },
     build: {
       sourcemap: false,

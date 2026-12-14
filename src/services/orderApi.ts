@@ -242,13 +242,29 @@ export const orderApi = {
         } : undefined,
       };
 
-      const res = await fetch(`${API_BASE}/orders`, {
+      const payloadBody = JSON.stringify({ order: sanitizedOrder, idempotencyKey });
+      let res = await fetch(`${API_BASE}/orders`, {
         method: 'POST',
         credentials: 'include',
         headers,
-        body: JSON.stringify({ order: sanitizedOrder, idempotencyKey }),
+        body: payloadBody,
         signal: controller.signal,
       });
+
+      // If a stale/expired session token or cookie caused a 401, purge stale auth and retry cleanly once as guest
+      if (res.status === 401) {
+        const firstErrData = await res.json().catch(() => ({}));
+        notifyAuthUnauthorized({ url: `${API_BASE}/orders`, error: firstErrData?.error });
+        const guestHeaders = { ...headers };
+        delete guestHeaders['Authorization'];
+        res = await fetch(`${API_BASE}/orders`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: guestHeaders,
+          body: payloadBody,
+          signal: controller.signal,
+        });
+      }
       clearTimeout(timeoutId);
 
       const data = await res.json().catch(() => ({}));
@@ -262,6 +278,8 @@ export const orderApi = {
         if (isIpBlockedOrSecurity) {
           // Stealthy, polite, user-friendly message that protects security rules without revealing blacklist
           errorMsg = 'We are currently unable to process your order due to a temporary network issue. Please try again later or contact our support team.';
+        } else if (res.status === 401) {
+          errorMsg = 'Your login session expired. Please try placing your order again.';
         } else if (/sqlite|syntax error|d1|table |column |foreign key|prepare|bind|database disk|file not found|\/app\/|\/src\/|\.ts:\d+|\.js:\d+|admin_secret|token|credential|api[_-]?key/i.test(errorMsg)) {
           errorMsg = 'Unable to place the order right now. Please try again.';
         }
