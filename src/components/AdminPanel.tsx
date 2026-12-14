@@ -669,6 +669,14 @@ const AdminPanelContent: React.FC = () => {
   const [exportScope, setExportScope] = useState<'filter' | 'selected'>('filter');
   const [isExporting, setIsExporting] = useState(false);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+
+  const toggleOrderExpanded = useCallback((orderId: string) => {
+    setExpandedOrderIds((prev) => ({
+      ...prev,
+      [orderId]: !prev[orderId],
+    }));
+  }, []);
 
   // Order Edit Modal state
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
@@ -3993,7 +4001,7 @@ const AdminPanelContent: React.FC = () => {
               {(orderStatusFilter !== 'all' || orderPaymentFilter !== 'all' || orderSearch.trim()) && (
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-100/80 border border-slate-200/80 text-xs text-slate-700 animate-in fade-in duration-150">
                   <div className="flex items-center gap-2">
-                    <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <Filter className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span className="font-medium">
                       Filter Active: Displaying{' '}
                       <strong className="font-bold text-slate-900">
@@ -4012,7 +4020,7 @@ const AdminPanelContent: React.FC = () => {
                       setOrderPaymentFilter('all');
                       setOrderSearch('');
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     Clear Filter / Show All ({totalOrdersCount})
                   </button>
@@ -4022,35 +4030,103 @@ const AdminPanelContent: React.FC = () => {
 
             {/* Orders Table */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              {/* Compact Table Utility Bar */}
+              <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="text-slate-600 font-medium tabular-nums">
+                    <strong className="font-bold text-slate-900">{displayedOrders.length}</strong>{' '}
+                    {displayedOrders.length === 1 ? 'order' : 'orders'} on this page
+                  </span>
+                  {selectedOrderIds.length > 0 && (
+                    <div className="flex items-center gap-2 pl-3 border-l border-slate-200">
+                      <span className="font-bold text-emerald-700 tabular-nums">
+                        {selectedOrderIds.length} selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExportScope('selected');
+                          handleOpenExportModal();
+                        }}
+                        className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Export Selected
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrderIds([])}
+                        className="text-[11px] text-slate-500 hover:text-slate-800 font-medium underline cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {displayedOrders.length > 0 && (
+                  <button
+                    type="button"
+                    id="toggle-expand-all-orders-btn"
+                    onClick={() => {
+                      const allExpanded = displayedOrders.every((o) => Boolean(expandedOrderIds[o.id]));
+                      if (allExpanded) {
+                        setExpandedOrderIds({});
+                      } else {
+                        const next: Record<string, boolean> = {};
+                        displayedOrders.forEach((o) => {
+                          next[o.id] = true;
+                        });
+                        setExpandedOrderIds(next);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-slate-500 transition-transform duration-150 ${
+                        displayedOrders.every((o) => Boolean(expandedOrderIds[o.id])) ? 'rotate-180' : ''
+                      }`}
+                    />
+                    <span>
+                      {displayedOrders.every((o) => Boolean(expandedOrderIds[o.id]))
+                        ? 'Collapse All'
+                        : 'Expand All Details'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-100 text-slate-600 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200">
-                      <th className="p-3.5 w-10 text-center">
-                        <input
-                          type="checkbox"
-                          id="select-all-orders-checkbox"
-                          aria-label="Select all orders on this page"
-                          checked={displayedOrders.length > 0 && displayedOrders.every((o) => selectedOrderIds.includes(o.id))}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              const newIds = Array.from(new Set([...selectedOrderIds, ...displayedOrders.map((o) => o.id)]));
-                              setSelectedOrderIds(newIds);
-                            } else {
-                              const pageIds = new Set(displayedOrders.map((o) => o.id));
-                              setSelectedOrderIds(selectedOrderIds.filter((id) => !pageIds.has(id)));
-                            }
-                          }}
-                          className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                        />
+                    <tr className="bg-slate-50 text-slate-500 font-semibold text-[11px] border-b border-slate-200">
+                      <th className="py-2.5 pl-3 pr-2 w-16">
+                        <div className="flex items-center gap-2">
+                          <span className="w-6" aria-hidden="true" />
+                          <input
+                            type="checkbox"
+                            id="select-all-orders-checkbox"
+                            aria-label="Select all orders on this page"
+                            checked={displayedOrders.length > 0 && displayedOrders.every((o) => selectedOrderIds.includes(o.id))}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                const newIds = Array.from(new Set([...selectedOrderIds, ...displayedOrders.map((o) => o.id)]));
+                                setSelectedOrderIds(newIds);
+                              } else {
+                                const pageIds = new Set(displayedOrders.map((o) => o.id));
+                                setSelectedOrderIds(selectedOrderIds.filter((id) => !pageIds.has(id)));
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                          />
+                        </div>
                       </th>
-                      <th className="p-3.5">Order / Date</th>
-                      <th className="p-3.5">Customer & Delivery</th>
-                      <th className="p-3.5">Items Ordered</th>
-                      <th className="p-3.5">Payment & Bank Verification</th>
-                      <th className="p-3.5">Shipping Status</th>
-                      <th className="p-3.5">Courier Logistics</th>
-                      <th className="p-3.5 text-right">Order Actions</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Order</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Customer</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Ordered Item</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Total & Payment</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Courier</th>
+                      <th className="py-2.5 pr-3.5 pl-3 text-right whitespace-nowrap">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -4090,556 +4166,904 @@ const AdminPanelContent: React.FC = () => {
                         const isPaid = ord.paymentStatus === 'Paid' || ord.paymentStatus === 'PAID';
                         const isDbbl = ord.paymentMethod === 'dbbl';
                         const isSelected = selectedOrderIds.includes(ord.id);
+                        const isExpanded = Boolean(expandedOrderIds[ord.id]);
+                        const firstItem = ord.items[0];
+                        const totalUnits = ord.items.reduce((sum, it) => sum + (Number(it.quantity) || 1), 0);
+                        const cleanPhone = (ord.customer.phone || '').replace(/\D/g, '');
+                        const isPhoneBlocked =
+                          blockedPhoneSet.has(cleanPhone) ||
+                          (cleanPhone.length >= 11 && blockedPhoneSet.has(cleanPhone.slice(-11)));
+                        const activeDefaultCourier =
+                          rowSelectedCouriers[ord.id] ||
+                          courierConfigs.find((c) => c.isActive)?.code ||
+                          courierConfigs[0]?.code ||
+                          'Steadfast';
+                        const resolvedCourierName = (
+                          courierConfigs.find(
+                            (c) =>
+                              c.code.toLowerCase() === activeDefaultCourier.toLowerCase() ||
+                              c.name.toLowerCase() === activeDefaultCourier.toLowerCase()
+                          )?.name || activeDefaultCourier
+                        ).replace(/ Courier| Logistics| Express/gi, '');
 
                         return (
-                          <tr key={ord.id} className={`transition-colors ${isSelected ? 'bg-emerald-50/60 hover:bg-emerald-50' : 'hover:bg-slate-50/80'}`}>
-                            {/* Row Checkbox */}
-                            <td className="p-3.5 align-top text-center">
-                              <input
-                                type="checkbox"
-                                id={`select-order-${ord.id}`}
-                                aria-label={`Select order ${ord.orderNumber}`}
-                                checked={isSelected}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setSelectedOrderIds((prev) => [...prev, ord.id]);
-                                  } else {
-                                    setSelectedOrderIds((prev) => prev.filter((id) => id !== ord.id));
-                                  }
-                                }}
-                                className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer mt-1"
-                              />
-                            </td>
+                          <React.Fragment key={ord.id}>
+                            <tr
+                              className={`transition-colors ${
+                                isExpanded
+                                  ? 'bg-slate-50/90'
+                                  : isSelected
+                                  ? 'bg-emerald-50/60 hover:bg-emerald-50'
+                                  : 'hover:bg-slate-50/70'
+                              }`}
+                            >
+                              {/* Expand Arrow + Checkbox */}
+                              <td className="py-2.5 pl-3 pr-2 align-middle">
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    id={`expand-order-btn-${ord.id}`}
+                                    aria-expanded={isExpanded}
+                                    aria-label={isExpanded ? `Collapse details for ${ord.orderNumber}` : `Expand details for ${ord.orderNumber}`}
+                                    onClick={() => toggleOrderExpanded(ord.id)}
+                                    className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                                      isExpanded
+                                        ? 'bg-slate-900 text-white'
+                                        : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                                    }`}
+                                    title={isExpanded ? 'Hide order details' : 'View full order details'}
+                                  >
+                                    <ChevronRight
+                                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                        isExpanded ? 'rotate-90' : ''
+                                      }`}
+                                    />
+                                  </button>
+                                  <input
+                                    type="checkbox"
+                                    id={`select-order-${ord.id}`}
+                                    aria-label={`Select order ${ord.orderNumber}`}
+                                    checked={isSelected}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setSelectedOrderIds((prev) => [...prev, ord.id]);
+                                      } else {
+                                        setSelectedOrderIds((prev) => prev.filter((id) => id !== ord.id));
+                                      }
+                                    }}
+                                    className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                  />
+                                </div>
+                              </td>
 
-                            {/* Order & Date */}
-                            <td className="p-3.5 align-top">
-                              <span className="font-mono font-bold text-slate-900 block">
-                                {ord.orderNumber}
-                              </span>
-                              <span className="text-[10px] text-slate-400 block mt-0.5">
-                                {new Date(ord.createdAt).toLocaleDateString('en-GB', {
-                                  day: 'numeric',
-                                  month: 'short',
-                                  year: 'numeric',
-                                })}
-                              </span>
-                              <span className="text-[9px] text-slate-400 font-mono">
-                                {new Date(ord.createdAt).toLocaleTimeString('en-GB', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </span>
-                            </td>
+                              {/* Order # & Compact Timestamp */}
+                              <td
+                                className="py-2.5 px-3 align-middle cursor-pointer"
+                                onClick={() => toggleOrderExpanded(ord.id)}
+                              >
+                                <span className="font-mono font-bold text-slate-900 text-xs block whitespace-nowrap tabular-nums">
+                                  {ord.orderNumber}
+                                </span>
+                                <span className="text-[10px] text-slate-400 block whitespace-nowrap tabular-nums">
+                                  {new Date(ord.createdAt).toLocaleDateString('en-GB', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                  })}{' '}
+                                  ·{' '}
+                                  {new Date(ord.createdAt).toLocaleTimeString('en-GB', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                              </td>
 
-                            {/* Customer */}
-                            <td className="p-3.5 align-top">
-                              <p className="font-bold text-slate-900">{ord.customer.fullName}</p>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <a
-                                  href={`tel:${ord.customer.phone.replace(/[^0-9+]/g, '')}`}
-                                  className="text-rose-600 hover:underline font-mono text-[11px] block font-semibold"
-                                >
-                                  {ord.customer.phone}
-                                </a>
-                                {(() => {
-                                  const clean = ord.customer.phone.replace(/\D/g, '');
-                                  const isBlocked =
-                                    blockedPhoneSet.has(clean) ||
-                                    (clean.length >= 11 && blockedPhoneSet.has(clean.slice(-11)));
-                                  if (isBlocked) {
-                                    return (
-                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[9px] border border-rose-200">
-                                        Blocked
-                                        {canManageOrders && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleUnblockPhone(ord.customer.phone)}
-                                            className="hover:underline ml-0.5 text-rose-800 cursor-pointer"
-                                            title="Unblock this phone number"
-                                          >
-                                            (Unblock)
-                                          </button>
-                                        )}
-                                      </span>
-                                    );
-                                  }
-                                  if (canManageOrders) {
-                                    return (
-                                      <button
-                                        type="button"
-                                        onClick={() => handlePromptBlockPhone(ord.customer.phone)}
-                                        className="text-[9px] text-rose-600 hover:text-rose-800 font-semibold hover:underline cursor-pointer"
-                                        title="Block this phone number from placing orders"
-                                      >
-                                        Block Phone
-                                      </button>
-                                    );
-                                  }
-                                  return null;
-                                })()}
-                              </div>
-                              <p className="text-slate-600 text-[11px] mt-1 max-w-[220px]">
-                                {ord.customer.fullAddress}, <span className="font-medium text-slate-800">{formatCityDistrict(ord.customer.district)}</span>
-                              </p>
-                              {ord.customer.notes && (
-                                <p className="text-[10px] text-slate-500 italic mt-1 bg-slate-50 p-1 rounded border border-slate-100 max-w-[220px]">
-                                  Note: "{ord.customer.notes}"
-                                </p>
-                              )}
-                              {ord.ipAddress && (
-                                <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] border border-slate-200" title="Customer IP captured from Cloudflare CF-Connecting-IP">
-                                    <ShieldAlert className="w-2.5 h-2.5 text-slate-400" />
-                                    {ord.ipAddress}
+                              {/* Customer Name & Phone */}
+                              <td
+                                className="py-2.5 px-3 align-middle cursor-pointer max-w-[200px]"
+                                onClick={() => toggleOrderExpanded(ord.id)}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-semibold text-slate-900 truncate">
+                                    {ord.customer.fullName}
                                   </span>
-                                  {blockedIpSet.has(ord.ipAddress) ? (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[9px] border border-rose-200">
-                                      Blocked
-                                      <button
-                                        type="button"
-                                        onClick={() => handleUnblockIp(ord.ipAddress!)}
-                                        className="hover:underline ml-0.5 text-rose-800 cursor-pointer"
-                                        title="Unblock this IP"
-                                      >
-                                        (Unblock)
-                                      </button>
+                                  {isPhoneBlocked && (
+                                    <span className="text-[10px] font-bold text-rose-600 shrink-0">
+                                      (Blocked)
                                     </span>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => handlePromptBlockIp(ord.ipAddress!)}
-                                      className="text-[9px] text-rose-600 hover:text-rose-800 font-semibold hover:underline cursor-pointer"
-                                      title="Block this IP address from placing orders"
-                                    >
-                                      Block IP
-                                    </button>
                                   )}
                                 </div>
-                              )}
-                            </td>
+                                <div className="flex items-center gap-1.5 text-[11px] min-w-0 mt-0.5">
+                                  <a
+                                    href={`tel:${ord.customer.phone.replace(/[^0-9+]/g, '')}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="text-rose-600 hover:underline font-mono font-semibold whitespace-nowrap tabular-nums shrink-0"
+                                  >
+                                    {ord.customer.phone}
+                                  </a>
+                                  {ord.customer.district && (
+                                    <>
+                                      <span className="text-slate-300 shrink-0" aria-hidden="true">·</span>
+                                      <span className="text-[10px] text-slate-500 truncate">
+                                        {formatCityDistrict(ord.customer.district)}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
 
-                            {/* Items */}
-                            <td className="p-3.5 align-top">
-                              <div className="space-y-1.5 max-w-[220px]">
-                                {ord.items.map((it, idx) => (
-                                  <div key={idx} className="text-slate-700 text-[11px] border-b border-slate-100 last:border-0 pb-1 last:pb-0">
-                                    <div className="flex items-start justify-between gap-1">
-                                      <span className="truncate font-medium">• {it.product.title}</span>
-                                      <span className="font-bold text-slate-900 shrink-0">x{it.quantity}</span>
-                                    </div>
-                                    {(() => {
-                                      const canViewBuying = isSuperAdmin || hasPermission('product.view_buying_price');
-                                      const canViewProfit = isSuperAdmin || hasPermission('product.view_profit');
-                                      if (!canViewBuying && !canViewProfit) return null;
-                                      const hasCost = canViewBuying && it.buyingPriceSnapshot !== undefined;
-                                      const profitVal = it.productGrossProfit != null
-                                        ? it.productGrossProfit
-                                        : (it.buyingPriceSnapshot !== undefined ? (((it.sellingPriceSnapshot ?? it.product.price) - it.buyingPriceSnapshot) * it.quantity) : undefined);
-                                      const hasProfit = canViewProfit && profitVal !== undefined;
-                                      if (!hasCost && !hasProfit) return null;
-                                      const isLoss = (profitVal || 0) < 0;
-                                      return (
-                                        <div className={`flex items-center gap-1.5 mt-0.5 text-[9px] font-mono ${
-                                          !showOrderCostProfit
-                                            ? 'text-slate-400'
-                                            : isLoss
-                                            ? 'text-rose-600'
-                                            : 'text-emerald-700'
-                                        }`}>
-                                          {hasCost && (
-                                            <span>Cost: {showOrderCostProfit ? `৳${it.buyingPriceSnapshot}` : '••••'}</span>
-                                          )}
-                                          {hasCost && hasProfit && <span>•</span>}
-                                          {hasProfit && (
-                                            <span>
-                                              {!showOrderCostProfit
-                                                ? 'Profit: ••••'
-                                                : isLoss
-                                                ? `Loss: -৳${Math.abs(profitVal!)}`
-                                                : `Profit: ৳${profitVal}`}
-                                            </span>
-                                          )}
-                                        </div>
-                                      );
-                                    })()}
-                                    {(it.selectedSize || it.selectedColor) && (
-                                      <div className="flex items-center gap-1 mt-0.5 ml-2 flex-wrap">
-                                        {it.selectedSize && (
-                                          <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 text-[9px] font-semibold">
-                                            Size: {it.selectedSize}
-                                          </span>
-                                        )}
-                                        {it.selectedColor && (() => {
-                                          const parsed = parseColorOption(it.selectedColor);
-                                          return (
-                                            <span className="px-1.5 py-0.2 rounded bg-slate-100 border border-slate-200 text-slate-800 text-[9px] font-semibold flex items-center gap-1">
-                                              <span>Color:</span>
-                                              <span
-                                                className={`w-1.5 h-1.5 rounded-full border shadow-2xs shrink-0 ${
-                                                  parsed.isLight ? 'border-slate-300' : 'border-black/20'
-                                                }`}
-                                                style={{ backgroundColor: parsed.hex }}
-                                              />
-                                              <span>{parsed.name}</span>
-                                            </span>
-                                          );
-                                        })()}
+                              {/* Ordered Product Summary */}
+                              <td
+                                className="py-2.5 px-3 align-middle cursor-pointer max-w-[240px]"
+                                onClick={() => toggleOrderExpanded(ord.id)}
+                              >
+                                {firstItem ? (
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {(firstItem.product?.imageUrl || firstItem.product?.images?.[0]) ? (
+                                      <img
+                                        src={firstItem.product.imageUrl || firstItem.product.images?.[0]}
+                                        alt={firstItem.product.title}
+                                        referrerPolicy="no-referrer"
+                                        className="w-7 h-7 rounded-md object-cover border border-slate-200 bg-slate-100 shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-7 h-7 rounded-md border border-slate-200 bg-slate-100 flex items-center justify-center shrink-0">
+                                        <Package className="w-3.5 h-3.5 text-slate-400" />
                                       </div>
                                     )}
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="font-medium text-slate-800 truncate">
+                                          {firstItem.product?.title || 'Product'}
+                                        </span>
+                                        <span className="font-mono font-bold text-slate-900 shrink-0 tabular-nums">
+                                          ×{firstItem.quantity}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-slate-400 truncate">
+                                        {ord.items.length > 1
+                                          ? `+${ord.items.length - 1} more item${ord.items.length - 1 > 1 ? 's' : ''} (${totalUnits} total)`
+                                          : [
+                                              firstItem.selectedSize ? `Size: ${firstItem.selectedSize}` : null,
+                                              firstItem.selectedColor ? parseColorOption(firstItem.selectedColor).name : null,
+                                            ]
+                                              .filter(Boolean)
+                                              .join(' · ') || 'Click arrow for details'}
+                                      </div>
+                                    </div>
                                   </div>
-                                ))}
-                              </div>
-                            </td>
+                                ) : (
+                                  <span className="text-slate-400">No items</span>
+                                )}
+                              </td>
 
-                            {/* Amount & Payment & Bank Details */}
-                            <td className="p-3.5 align-top">
-                              <div className="space-y-1.5 min-w-[200px]">
-                                <div className="flex items-center justify-between">
-                                  <span className="font-bold font-display text-slate-900 text-sm">
-                                    ৳ {ord.totalAmount.toLocaleString()}
+                              {/* Total & Compact Payment Status */}
+                              <td
+                                className="py-2.5 px-3 align-middle cursor-pointer whitespace-nowrap"
+                                onClick={() => toggleOrderExpanded(ord.id)}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold font-display text-slate-900 text-[13px] tabular-nums">
+                                    ৳{ord.totalAmount.toLocaleString()}
                                   </span>
                                   <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                    className={`text-[10px] font-bold uppercase tracking-wide ${
                                       isPaid
-                                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                        ? 'text-emerald-700'
                                         : ord.paymentStatus === 'UNVERIFIED'
-                                        ? 'bg-amber-100 text-amber-800 border border-amber-200 animate-pulse'
-                                        : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                        ? 'text-amber-700'
+                                        : 'text-slate-600'
                                     }`}
                                   >
                                     {ord.paymentStatus}
                                   </span>
                                 </div>
-
-                                <div className="text-[10px] text-slate-500 font-medium">
-                                  Method:{' '}
-                                  <span className="font-bold text-slate-700 uppercase">
-                                    {isDbbl ? 'DBBL / NexusPay' : 'Cash on Delivery'}
+                                <div className="text-[10px] text-slate-500 flex items-center gap-1 tabular-nums">
+                                  <span className="font-medium text-slate-600">
+                                    {isDbbl ? 'DBBL' : 'COD'}
                                   </span>
+                                  {ord.advancePayment != null && Number(ord.advancePayment) > 0 && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="text-blue-700 font-medium">
+                                        Adv ৳{Number(ord.advancePayment).toLocaleString()}
+                                      </span>
+                                    </>
+                                  )}
+                                  {!isPaid && isDbbl && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="text-amber-600 font-semibold">Verify</span>
+                                    </>
+                                  )}
                                 </div>
+                              </td>
 
-                                {/* Advance Payment & Customer Due display badge */}
-                                {ord.advancePayment != null && Number(ord.advancePayment) > 0 && (
-                                  <div className="p-1.5 bg-blue-50/70 border border-blue-100 rounded-lg text-[10px] space-y-0.5 font-mono">
-                                    <div className="flex items-center justify-between text-blue-800">
-                                      <span>Advance:</span>
-                                      <span className="font-bold">৳{Number(ord.advancePayment).toLocaleString()}</span>
-                                    </div>
-                                    <div className="flex items-center justify-between text-slate-900 font-bold border-t border-blue-200/50 pt-0.5">
-                                      <span>Due (COD):</span>
-                                      <span className="text-emerald-700">
-                                        ৳{(ord.customerDue ?? Math.max(0, Math.round(((Number(ord.totalAmount) || 0) - (Number(ord.advancePayment) || 0)) * 100) / 100)).toLocaleString()}
-                                      </span>
-                                    </div>
-                                  </div>
-                                )}
+                              {/* Shipping Status */}
+                              <td className="py-2.5 px-3 align-middle whitespace-nowrap">
+                                <select
+                                  value={ord.shippingStatus}
+                                  onChange={(e) =>
+                                    updateOrderStatus(ord.id, e.target.value as ShippingStatus)
+                                  }
+                                  aria-label={`Shipping status for ${ord.orderNumber}`}
+                                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                    ord.shippingStatus === 'Shipped'
+                                      ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                      : ord.shippingStatus === 'Delivered'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : ord.shippingStatus === 'Processing'
+                                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                      : ord.shippingStatus === 'Cancelled'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  <option value="Pending">Pending</option>
+                                  <option value="Processing">Processing</option>
+                                  <option value="Shipped">Shipped</option>
+                                  <option value="Delivered">Delivered</option>
+                                  <option value="Cancelled">Cancelled</option>
+                                </select>
+                              </td>
 
-                                {((canViewProfit && ord.totalGrossProfit !== undefined) || (canViewBuyingPrice && ord.totalCost !== undefined)) && (
-                                  <div className={`p-1.5 border rounded-lg flex items-center justify-between gap-2 text-[10px] font-mono ${
-                                    !showOrderCostProfit
-                                      ? 'bg-slate-50 border-slate-200 text-slate-600'
-                                      : (ord.totalGrossProfit ?? 0) < 0
-                                      ? 'bg-rose-50 border-rose-200 text-rose-900'
-                                      : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                                  }`}>
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => setShowOrderCostProfit((prev) => !prev)}
-                                        className="p-0.5 rounded hover:bg-black/5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
-                                        title={showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}
-                                        aria-label={showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}
-                                      >
-                                        {showOrderCostProfit ? (
-                                          <EyeOff className="w-3 h-3" />
-                                        ) : (
-                                          <Eye className="w-3 h-3" />
-                                        )}
-                                      </button>
-                                      {canViewBuyingPrice && ord.totalCost !== undefined ? (
-                                        <span>Cost: {showOrderCostProfit ? `৳${(ord.totalCost || 0).toLocaleString()}` : '••••'}</span>
-                                      ) : (
-                                        <span className="text-slate-500 font-sans text-[9px] uppercase tracking-wider font-semibold">Net Result</span>
-                                      )}
-                                    </div>
-                                    {canViewProfit && ord.totalGrossProfit !== undefined && (
-                                      <span className="font-bold shrink-0">
-                                        {!showOrderCostProfit
-                                          ? 'Profit: ••••'
-                                          : ord.totalGrossProfit < 0
-                                          ? `Loss: -৳${Math.abs(ord.totalGrossProfit).toLocaleString()}`
-                                          : `Profit: ৳${ord.totalGrossProfit.toLocaleString()}`}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-
-                                {/* DBBL Bank Transfer Details Box */}
-                                {isDbbl && (
-                                  <div className="p-2 bg-blue-50/70 border border-blue-100 rounded-xl space-y-1 text-[10px] text-slate-700">
-                                    <div className="flex items-center gap-1 font-bold text-blue-900">
-                                      <Building2 className="w-3 h-3 text-blue-600" />
-                                      <span>Direct DBBL Transfer</span>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-500">TrxID: </span>
-                                      <strong className="font-mono font-bold text-slate-900">
-                                        {ord.transactionId || ord.dbblDetails?.transactionId || 'None'}
-                                      </strong>
-                                    </div>
-                                    {ord.dbblDetails?.senderBank && (
-                                      <div>
-                                        <span className="text-slate-500">From Bank: </span>
-                                        <span className="font-medium text-slate-800">{ord.dbblDetails.senderBank}</span>
+                              {/* Compact Courier Status / 1-Click Dispatch */}
+                              <td className="py-2.5 px-3 align-middle whitespace-nowrap">
+                                {ord.courierBooking ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-800">
+                                        <span>{ord.courierBooking.provider}</span>
+                                        <span className="text-slate-300" aria-hidden="true">·</span>
+                                        <span
+                                          className={`text-[10px] font-bold ${
+                                            (ord.courierStatus || ord.shippingStatus) === 'Delivered'
+                                              ? 'text-emerald-700'
+                                              : (ord.courierStatus || ord.shippingStatus) === 'Cancelled'
+                                              ? 'text-rose-600'
+                                              : 'text-sky-700'
+                                          }`}
+                                        >
+                                          {ord.courierStatus || ord.shippingStatus}
+                                        </span>
                                       </div>
-                                    )}
-                                    {ord.dbblDetails?.senderAccountOrPhone && (
-                                      <div>
-                                        <span className="text-slate-500">Sender A/C or Phone: </span>
-                                        <strong className="font-mono text-slate-800">
-                                          {ord.dbblDetails.senderAccountOrPhone}
-                                        </strong>
-                                      </div>
-                                    )}
-
-                                    {/* Deposit Slip / Screenshot Preview */}
-                                    {ord.dbblDetails?.depositSlipUrl && (
-                                      <div className="pt-1">
+                                      <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-500 tabular-nums">
+                                        <span>{ord.courierBooking.waybillId}</span>
                                         <button
                                           type="button"
-                                          onClick={() => setPreviewSlipUrl(ord.dbblDetails!.depositSlipUrl!)}
-                                          className="flex items-center gap-1 text-[10px] font-bold text-blue-700 hover:text-blue-900 hover:underline bg-white px-2 py-1 rounded border border-blue-200"
+                                          onClick={() =>
+                                            copyTrackingLink(
+                                              ord.courierBooking!.trackingUrl,
+                                              ord.courierBooking!.waybillId
+                                            )
+                                          }
+                                          className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                          title="Copy Tracking ID"
                                         >
-                                          <ImageIcon className="w-3 h-3 text-blue-500" />
-                                          View Deposit Screenshot
+                                          <Copy className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={syncingOrderId === ord.id || !hasPermission('canManageOrders')}
+                                          onClick={() => handleSyncSingleCourier(ord.id)}
+                                          className="text-slate-400 hover:text-slate-800 disabled:opacity-40 cursor-pointer"
+                                          title="Sync status from courier API"
+                                        >
+                                          <RefreshCw
+                                            className={`w-3 h-3 ${
+                                              syncingOrderId === ord.id ? 'animate-spin text-purple-700' : ''
+                                            }`}
+                                          />
                                         </button>
                                       </div>
-                                    )}
+                                    </div>
                                   </div>
-                                )}
-
-                                {/* 1-Click Verify & Mark PAID Button */}
-                                {!isPaid && (
+                                ) : ord.shippingStatus === 'Pending' ? (
                                   <button
+                                    id={`send-steadfast-btn-${ord.id}`}
                                     type="button"
-                                    onClick={() => verifyAndMarkPaid(ord.id)}
-                                    className="w-full mt-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] flex items-center justify-center gap-1 shadow-xs hover:shadow transition-all active:scale-95"
-                                    title="Verify Bank Transfer and mark order as PAID"
+                                    disabled={isBookingSteadfast === ord.id || !hasPermission('canManageOrders')}
+                                    onClick={() => handleOneClickCourierBooking(ord, rowSelectedCouriers[ord.id])}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-[11px] inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                    title={`1-Click Dispatch to ${resolvedCourierName}`}
                                   >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    Verify & Mark PAID
+                                    {isBookingSteadfast === ord.id ? (
+                                      <>
+                                        <RefreshCw className="w-3 h-3 animate-spin" />
+                                        <span>Booking...</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Truck className="w-3 h-3" />
+                                        <span>Send to {resolvedCourierName}</span>
+                                      </>
+                                    )}
                                   </button>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* Shipping Status */}
-                            <td className="p-3.5 align-top">
-                              <select
-                                value={ord.shippingStatus}
-                                onChange={(e) =>
-                                  updateOrderStatus(ord.id, e.target.value as ShippingStatus)
-                                }
-                                className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition-colors ${
-                                  ord.shippingStatus === 'Shipped'
-                                    ? 'bg-blue-50 text-blue-700 border-blue-200'
-                                    : ord.shippingStatus === 'Delivered'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : ord.shippingStatus === 'Processing'
-                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                    : 'bg-slate-50 text-slate-700 border-slate-200'
-                                }`}
-                              >
-                                <option value="Pending">Pending</option>
-                                <option value="Processing">Processing</option>
-                                <option value="Shipped">Shipped</option>
-                                <option value="Delivered">Delivered</option>
-                                <option value="Cancelled">Cancelled</option>
-                              </select>
-
-                              {/* Skip Courier Option */}
-                              <div className="mt-1.5">
-                                <button
-                                  onClick={() => {
-                                    const nextStatus =
-                                      ord.shippingStatus === 'Shipped' ? 'Delivered' : 'Shipped';
-                                    handleSkipCourierStatusChange(ord.id, nextStatus);
-                                  }}
-                                  className="text-[10px] text-slate-500 hover:text-slate-800 underline block"
-                                  title="Update status directly without calling Courier API"
-                                >
-                                  Skip Courier Booking
-                                </button>
-                              </div>
-                            </td>
-
-                            {/* Courier API Action */}
-                            <td className="p-3.5 align-top">
-                              {ord.courierBooking ? (
-                                <div className="space-y-1.5 bg-slate-50 p-2 rounded-xl border border-slate-200 text-[11px] min-w-[160px]">
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <span className="font-bold text-slate-800 truncate">
-                                      {ord.courierBooking.provider}
-                                    </span>
-                                    <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold uppercase ${
-                                      (ord.courierStatus || ord.shippingStatus) === 'Delivered'
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : (ord.courierStatus || ord.shippingStatus) === 'Cancelled'
-                                        ? 'bg-rose-100 text-rose-800'
-                                        : 'bg-blue-100 text-blue-800'
-                                    }`}>
-                                      {ord.courierStatus || ord.shippingStatus}
-                                    </span>
-                                  </div>
-                                  <span className="font-mono text-slate-700 block font-semibold text-[10px]">
-                                    {ord.courierBooking.waybillId}
-                                  </span>
-                                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 mt-1">
-                                    <div className="flex items-center gap-1.5">
-                                      <button
-                                        onClick={() =>
-                                          copyTrackingLink(
-                                            ord.courierBooking!.trackingUrl,
-                                            ord.courierBooking!.waybillId
-                                          )
-                                        }
-                                        className="text-rose-600 hover:text-rose-700 font-semibold text-[10px] flex items-center gap-0.5"
-                                        title="Copy Tracking ID"
-                                      >
-                                        <Copy className="w-3 h-3" />
-                                        <span>
-                                          {copiedTrackingId === ord.courierBooking.waybillId
-                                            ? 'Copied!'
-                                            : 'Copy'}
-                                        </span>
-                                      </button>
-                                      <a
-                                        href={ord.courierBooking.trackingUrl || `https://steadfast.com.bd/t/${ord.courierBooking.waybillId}`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-slate-400 hover:text-slate-600"
-                                        title="Open live tracking page"
-                                      >
-                                        <ExternalLink className="w-3 h-3" />
-                                      </a>
-                                    </div>
-
-                                    {/* Auto-Sync Courier Status Button */}
-                                    <button
-                                      type="button"
-                                      disabled={syncingOrderId === ord.id || !hasPermission('canManageOrders')}
-                                      onClick={() => handleSyncSingleCourier(ord.id)}
-                                      className="px-2 py-0.5 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-800 text-[10px] font-bold flex items-center gap-1 transition-all disabled:opacity-50"
-                                      title="Sync status from courier API"
-                                    >
-                                      <RefreshCw className={`w-2.5 h-2.5 ${syncingOrderId === ord.id ? 'animate-spin text-purple-700' : ''}`} />
-                                      <span>Sync</span>
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="flex flex-col gap-1.5 min-w-[155px]">
-                                  {/* Courier Provider Selector Dropdown for this row */}
-                                  <div className="flex items-center gap-1">
-                                    <Truck className="w-3 h-3 text-slate-400 shrink-0" />
-                                    <select
-                                      id={`courier-select-${ord.id}`}
-                                      value={rowSelectedCouriers[ord.id] || courierConfigs.find(c => c.isActive)?.code || courierConfigs[0]?.code || 'Steadfast'}
-                                      onChange={(e) => setRowSelectedCouriers((prev) => ({ ...prev, [ord.id]: e.target.value }))}
-                                      className="w-full px-1.5 py-1 bg-white border border-slate-300 rounded-lg text-[10px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500 shadow-2xs cursor-pointer truncate"
-                                      title="Select courier service"
-                                    >
-                                      {courierConfigs.map((c) => (
-                                        <option key={c.id || c.code} value={c.code || c.name}>
-                                          {c.name} {c.isActive ? '' : '(Inactive)'}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-
-                                  {/* 1-Click Courier Dispatch Button */}
-                                  {ord.shippingStatus === 'Pending' && (
-                                    <button
-                                      id={`send-steadfast-btn-${ord.id}`}
-                                      type="button"
-                                      disabled={isBookingSteadfast === ord.id || !hasPermission('canManageOrders')}
-                                      onClick={() => handleOneClickCourierBooking(ord, rowSelectedCouriers[ord.id])}
-                                      className="w-full px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-xs hover:shadow active:scale-95 transition-all"
-                                      title={`1-Click Dispatch to ${(courierConfigs.find(c => c.code.toLowerCase() === (rowSelectedCouriers[ord.id] || 'steadfast').toLowerCase() || c.name.toLowerCase() === (rowSelectedCouriers[ord.id] || 'steadfast').toLowerCase())?.name || rowSelectedCouriers[ord.id] || 'Courier')} API`}
-                                    >
-                                      {isBookingSteadfast === ord.id ? (
-                                        <>
-                                          <RefreshCw className="w-3 h-3 animate-spin" />
-                                          <span>Booking...</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <span className="text-xs">📦</span>
-                                          <span className="truncate">
-                                            Send to {(courierConfigs.find(c => c.code.toLowerCase() === (rowSelectedCouriers[ord.id] || 'steadfast').toLowerCase() || c.name.toLowerCase() === (rowSelectedCouriers[ord.id] || 'steadfast').toLowerCase())?.name || rowSelectedCouriers[ord.id] || 'Courier').replace(/ Courier| Logistics| Express/gi, '')}
-                                          </span>
-                                        </>
-                                      )}
-                                    </button>
-                                  )}
-
-                                  {/* Feedback notification if this order was just booked */}
-                                  {steadfastNotice && steadfastNotice.id === ord.id && (
-                                    <div className="p-1.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[9px] text-emerald-800 font-semibold animate-fadeIn">
-                                      ✓ {steadfastNotice.message}
-                                    </div>
-                                  )}
-
+                                ) : (
                                   <button
-                                    id={`send-courier-btn-${ord.id}`}
                                     type="button"
                                     disabled={!hasPermission('canManageOrders')}
                                     onClick={() => openCourierBookingModal(ord, rowSelectedCouriers[ord.id])}
-                                    className="w-full px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-[10px] flex items-center justify-center gap-1 transition-all"
-                                    title="Open full parcel booking form with custom delivery type, recipient details, and COD"
+                                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-[10px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                    title="Book courier parcel"
                                   >
-                                    <Send className="w-2.5 h-2.5 text-blue-600" />
-                                    <span>Enter Parcel (API)</span>
+                                    <Send className="w-3 h-3 text-sky-600" />
+                                    <span>Book Parcel</span>
+                                  </button>
+                                )}
+                              </td>
+
+                              {/* Quick Actions */}
+                              <td className="py-2.5 pr-3.5 pl-3 align-middle text-right whitespace-nowrap">
+                                <div className="flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    id={`invoice-order-btn-${ord.id}`}
+                                    onClick={() => handleOpenOrderInvoice(ord)}
+                                    className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 transition-colors cursor-pointer"
+                                    title="Download / Print Invoice"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    id={`edit-order-btn-${ord.id}`}
+                                    disabled={!hasPermission('canManageOrders')}
+                                    onClick={() => openEditOrderModal(ord)}
+                                    className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 hover:text-slate-900 transition-colors cursor-pointer"
+                                    title={hasPermission('canManageOrders') ? 'Edit Order Details' : 'Permission required'}
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    id={`delete-order-btn-${ord.id}`}
+                                    disabled={!hasPermission('canManageOrders')}
+                                    onClick={() => handleDeleteOrder(ord)}
+                                    className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-600 hover:text-rose-800 transition-colors cursor-pointer"
+                                    title={hasPermission('canManageOrders') ? 'Delete Order (Restores Stock)' : 'Permission required'}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
-                              )}
-                            </td>
+                              </td>
+                            </tr>
 
-                            {/* Order Actions (Invoice, Edit & Delete) */}
-                            <td className="p-3.5 align-top text-right">
-                              <div className="flex items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  id={`invoice-order-btn-${ord.id}`}
-                                  onClick={() => handleOpenOrderInvoice(ord)}
-                                  className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 transition-colors cursor-pointer"
-                                  title="Download / Print Invoice"
-                                >
-                                  <Printer className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  id={`edit-order-btn-${ord.id}`}
-                                  disabled={!hasPermission('canManageOrders')}
-                                  onClick={() => openEditOrderModal(ord)}
-                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 hover:text-slate-900 transition-colors"
-                                  title={hasPermission('canManageOrders') ? "Edit Order Details" : "Permission required"}
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  id={`delete-order-btn-${ord.id}`}
-                                  disabled={!hasPermission('canManageOrders')}
-                                  onClick={() => handleDeleteOrder(ord)}
-                                  className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-600 hover:text-rose-800 transition-colors"
-                                  title={hasPermission('canManageOrders') ? "Delete Order (Restores Stock)" : "Permission required"}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
+                            {/* Expandable Full Order Details Panel */}
+                            {isExpanded && (
+                              <tr id={`order-details-row-${ord.id}`} className="bg-slate-50/75">
+                                <td colSpan={8} className="px-4 py-4 border-t border-slate-200/80">
+                                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                                    {/* Panel 1: Customer, Address & Fraud Protection */}
+                                    <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200/90 p-3.5 space-y-3">
+                                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                        <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                                          <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                                          Customer & Delivery
+                                        </span>
+                                        <span className="text-[10px] font-semibold text-slate-500">
+                                          {ord.customer.deliveryZone === 'inside_dhaka' ? 'Inside Dhaka' : 'Outside Dhaka'}
+                                        </span>
+                                      </div>
+
+                                      <div className="space-y-2 text-xs">
+                                        <div>
+                                          <p className="font-bold text-slate-900">{ord.customer.fullName}</p>
+                                          <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                            <a
+                                              href={`tel:${ord.customer.phone.replace(/[^0-9+]/g, '')}`}
+                                              className="text-rose-600 hover:underline font-mono text-[11px] font-semibold tabular-nums"
+                                            >
+                                              {ord.customer.phone}
+                                            </a>
+                                            {isPhoneBlocked ? (
+                                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[10px]">
+                                                Blocked
+                                                {canManageOrders && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleUnblockPhone(ord.customer.phone)}
+                                                    className="hover:underline ml-0.5 text-rose-800 cursor-pointer"
+                                                  >
+                                                    (Unblock)
+                                                  </button>
+                                                )}
+                                              </span>
+                                            ) : canManageOrders ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => handlePromptBlockPhone(ord.customer.phone)}
+                                                className="text-[10px] text-rose-600 hover:text-rose-800 font-semibold hover:underline cursor-pointer"
+                                              >
+                                                Block Phone
+                                              </button>
+                                            ) : null}
+                                          </div>
+                                        </div>
+
+                                        <p className="text-slate-600 text-[11px] leading-relaxed">
+                                          {ord.customer.fullAddress},{' '}
+                                          <span className="font-semibold text-slate-800">
+                                            {formatCityDistrict(ord.customer.district)}
+                                          </span>
+                                        </p>
+
+                                        {ord.customer.notes && (
+                                          <p className="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200/70">
+                                            <span className="font-semibold text-slate-700">Note:</span> {ord.customer.notes}
+                                          </p>
+                                        )}
+
+                                        {ord.ipAddress && (
+                                          <div className="pt-1 flex items-center gap-2 flex-wrap">
+                                            <span
+                                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] border border-slate-200 tabular-nums"
+                                              title="Customer IP captured from Cloudflare CF-Connecting-IP"
+                                            >
+                                              <ShieldAlert className="w-2.5 h-2.5 text-slate-400" />
+                                              {ord.ipAddress}
+                                            </span>
+                                            {blockedIpSet.has(ord.ipAddress) ? (
+                                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[10px]">
+                                                IP Blocked
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleUnblockIp(ord.ipAddress!)}
+                                                  className="hover:underline ml-0.5 text-rose-800 cursor-pointer"
+                                                >
+                                                  (Unblock)
+                                                </button>
+                                              </span>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() => handlePromptBlockIp(ord.ipAddress!)}
+                                                className="text-[10px] text-rose-600 hover:text-rose-800 font-semibold hover:underline cursor-pointer"
+                                              >
+                                                Block IP
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {/* Panel 2: Full Items List, Cost/Profit & Payment Verification */}
+                                    <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200/90 p-3.5 space-y-3">
+                                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                        <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                                          <ShoppingBag className="w-3.5 h-3.5 text-slate-400" />
+                                          Items & Payment Summary
+                                        </span>
+                                        <span className="text-[10px] font-semibold text-slate-500 tabular-nums">
+                                          {totalUnits} {totalUnits === 1 ? 'unit' : 'units'}
+                                        </span>
+                                      </div>
+
+                                      {/* Line Items */}
+                                      <div className="divide-y divide-slate-100">
+                                        {ord.items.map((it, idx) => {
+                                          const unitPrice = Number(it.sellingPriceSnapshot ?? it.product?.price ?? 0);
+                                          const canViewBuying = isSuperAdmin || hasPermission('product.view_buying_price');
+                                          const canViewProf = isSuperAdmin || hasPermission('product.view_profit');
+                                          const hasCost = canViewBuying && it.buyingPriceSnapshot !== undefined;
+                                          const profitVal =
+                                            it.productGrossProfit != null
+                                              ? it.productGrossProfit
+                                              : it.buyingPriceSnapshot !== undefined
+                                              ? (unitPrice - it.buyingPriceSnapshot) * it.quantity
+                                              : undefined;
+                                          const hasProfit = canViewProf && profitVal !== undefined;
+                                          const isLoss = (profitVal || 0) < 0;
+
+                                          return (
+                                            <div key={idx} className="py-1.5 first:pt-0 last:pb-0 text-[11px]">
+                                              <div className="flex items-start justify-between gap-2">
+                                                <div className="flex items-start gap-2 min-w-0">
+                                                  {(it.product?.imageUrl || it.product?.images?.[0]) ? (
+                                                    <img
+                                                      src={it.product.imageUrl || it.product.images?.[0]}
+                                                      alt={it.product.title}
+                                                      referrerPolicy="no-referrer"
+                                                      className="w-8 h-8 rounded-md object-cover border border-slate-200 shrink-0"
+                                                    />
+                                                  ) : (
+                                                    <div className="w-8 h-8 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+                                                      <Package className="w-3.5 h-3.5 text-slate-400" />
+                                                    </div>
+                                                  )}
+                                                  <div className="min-w-0">
+                                                    <p className="font-semibold text-slate-800 truncate">
+                                                      {it.product?.title}
+                                                    </p>
+                                                    {(it.selectedSize || it.selectedColor) && (
+                                                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-[10px] text-slate-500">
+                                                        {it.selectedSize && <span>Size: {it.selectedSize}</span>}
+                                                        {it.selectedSize && it.selectedColor && <span aria-hidden="true">·</span>}
+                                                        {it.selectedColor && (() => {
+                                                          const parsed = parseColorOption(it.selectedColor);
+                                                          return (
+                                                            <span className="inline-flex items-center gap-1">
+                                                              <span
+                                                                className={`w-2 h-2 rounded-full border shrink-0 ${
+                                                                  parsed.isLight ? 'border-slate-300' : 'border-black/20'
+                                                                }`}
+                                                                style={{ backgroundColor: parsed.hex }}
+                                                              />
+                                                              <span>{parsed.name}</span>
+                                                            </span>
+                                                          );
+                                                        })()}
+                                                      </div>
+                                                    )}
+                                                    {(hasCost || hasProfit) && (
+                                                      <div
+                                                        className={`flex items-center gap-1.5 mt-0.5 text-[10px] font-mono tabular-nums ${
+                                                          !showOrderCostProfit
+                                                            ? 'text-slate-400'
+                                                            : isLoss
+                                                            ? 'text-rose-600'
+                                                            : 'text-emerald-700'
+                                                        }`}
+                                                      >
+                                                        {hasCost && (
+                                                          <span>
+                                                            Cost: {showOrderCostProfit ? `৳${it.buyingPriceSnapshot}` : '••••'}
+                                                          </span>
+                                                        )}
+                                                        {hasCost && hasProfit && <span aria-hidden="true">·</span>}
+                                                        {hasProfit && (
+                                                          <span>
+                                                            {!showOrderCostProfit
+                                                              ? 'Profit: ••••'
+                                                              : isLoss
+                                                              ? `Loss: -৳${Math.abs(profitVal!)}`
+                                                              : `Profit: ৳${profitVal}`}
+                                                          </span>
+                                                        )}
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                                <div className="text-right shrink-0 tabular-nums font-mono">
+                                                  <span className="font-bold text-slate-900">
+                                                    ৳{(unitPrice * it.quantity).toLocaleString()}
+                                                  </span>
+                                                  <span className="block text-[10px] text-slate-400">
+                                                    {it.quantity} × ৳{unitPrice.toLocaleString()}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+
+                                      {/* Pricing Totals + Advance/Due */}
+                                      <div className="pt-2 border-t border-slate-100 text-[11px] space-y-1 tabular-nums">
+                                        <div className="flex justify-between text-slate-500">
+                                          <span>Subtotal + Delivery (৳{(ord.deliveryFee || 0).toLocaleString()})</span>
+                                          <span className="font-mono font-semibold text-slate-800">
+                                            ৳{((ord.subtotal ?? Math.max(0, ord.totalAmount - (ord.deliveryFee || 0))) + (ord.deliveryFee || 0)).toLocaleString()}
+                                          </span>
+                                        </div>
+                                        {ord.discountAmount != null && Number(ord.discountAmount) > 0 && (
+                                          <div className="flex justify-between text-emerald-700">
+                                            <span>Discount {ord.couponCode ? `(${ord.couponCode})` : ''}</span>
+                                            <span className="font-mono font-semibold">-৳{Number(ord.discountAmount).toLocaleString()}</span>
+                                          </div>
+                                        )}
+                                        <div className="flex justify-between text-slate-900 font-bold text-xs">
+                                          <span>Order Total ({isDbbl ? 'DBBL / NexusPay' : 'Cash on Delivery'})</span>
+                                          <span className="font-mono">৳{ord.totalAmount.toLocaleString()}</span>
+                                        </div>
+
+                                        {ord.advancePayment != null && Number(ord.advancePayment) > 0 && (
+                                          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-blue-50/70 border border-blue-100 text-[11px] font-mono">
+                                            <span className="text-blue-800">
+                                              Advance: <strong>৳{Number(ord.advancePayment).toLocaleString()}</strong>
+                                            </span>
+                                            <span className="text-emerald-700 font-bold">
+                                              Due (COD): ৳
+                                              {(
+                                                ord.customerDue ??
+                                                Math.max(
+                                                  0,
+                                                  Math.round(((Number(ord.totalAmount) || 0) - (Number(ord.advancePayment) || 0)) * 100) / 100
+                                                )
+                                              ).toLocaleString()}
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      {/* Order-level Cost & Profit Toggle */}
+                                      {((canViewProfit && ord.totalGrossProfit !== undefined) ||
+                                        (canViewBuyingPrice && ord.totalCost !== undefined)) && (
+                                        <div
+                                          className={`px-2.5 py-1.5 border rounded-lg flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
+                                            !showOrderCostProfit
+                                              ? 'bg-slate-50 border-slate-200 text-slate-600'
+                                              : (ord.totalGrossProfit ?? 0) < 0
+                                              ? 'bg-rose-50 border-rose-200 text-rose-900'
+                                              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                          }`}
+                                        >
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            <button
+                                              type="button"
+                                              onClick={() => setShowOrderCostProfit((prev) => !prev)}
+                                              className="p-0.5 rounded hover:bg-black/5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+                                              title={showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}
+                                            >
+                                              {showOrderCostProfit ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                            </button>
+                                            {canViewBuyingPrice && ord.totalCost !== undefined ? (
+                                              <span>
+                                                Cost: {showOrderCostProfit ? `৳${(ord.totalCost || 0).toLocaleString()}` : '••••'}
+                                              </span>
+                                            ) : (
+                                              <span className="text-slate-500 font-sans text-[10px] font-semibold">Net Result</span>
+                                            )}
+                                          </div>
+                                          {canViewProfit && ord.totalGrossProfit !== undefined && (
+                                            <span className="font-bold shrink-0">
+                                              {!showOrderCostProfit
+                                                ? 'Profit: ••••'
+                                                : ord.totalGrossProfit < 0
+                                                ? `Loss: -৳${Math.abs(ord.totalGrossProfit).toLocaleString()}`
+                                                : `Profit: ৳${ord.totalGrossProfit.toLocaleString()}`}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+
+                                      {/* DBBL Transfer Info + Verify Button */}
+                                      {isDbbl && (
+                                        <div className="p-2.5 bg-blue-50/70 border border-blue-100 rounded-xl space-y-1 text-[11px] text-slate-700">
+                                          <div className="flex items-center gap-1.5 font-bold text-blue-900">
+                                            <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                                            <span>Direct DBBL Transfer</span>
+                                          </div>
+                                          <div>
+                                            <span className="text-slate-500">TrxID: </span>
+                                            <strong className="font-mono font-bold text-slate-900">
+                                              {ord.transactionId || ord.dbblDetails?.transactionId || 'None'}
+                                            </strong>
+                                          </div>
+                                          {ord.dbblDetails?.senderBank && (
+                                            <div>
+                                              <span className="text-slate-500">From Bank: </span>
+                                              <span className="font-medium text-slate-800">{ord.dbblDetails.senderBank}</span>
+                                            </div>
+                                          )}
+                                          {ord.dbblDetails?.senderAccountOrPhone && (
+                                            <div>
+                                              <span className="text-slate-500">Sender A/C or Phone: </span>
+                                              <strong className="font-mono text-slate-800">
+                                                {ord.dbblDetails.senderAccountOrPhone}
+                                              </strong>
+                                            </div>
+                                          )}
+                                          {ord.dbblDetails?.depositSlipUrl && (
+                                            <div className="pt-1">
+                                              <button
+                                                type="button"
+                                                onClick={() => setPreviewSlipUrl(ord.dbblDetails!.depositSlipUrl!)}
+                                                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 bg-white px-2.5 py-1 rounded-lg border border-blue-200 cursor-pointer"
+                                              >
+                                                <ImageIcon className="w-3.5 h-3.5 text-blue-500" />
+                                                View Deposit Screenshot
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
+
+                                      {!isPaid && (
+                                        <button
+                                          type="button"
+                                          onClick={() => verifyAndMarkPaid(ord.id)}
+                                          className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                                          title="Verify payment and mark order as PAID"
+                                        >
+                                          <CheckCircle2 className="w-3.5 h-3.5" />
+                                          Verify & Mark PAID
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    {/* Panel 3: Courier Logistics & Order Controls */}
+                                    <div className="lg:col-span-3 bg-white rounded-xl border border-slate-200/90 p-3.5 space-y-3 flex flex-col justify-between">
+                                      <div className="space-y-2.5">
+                                        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                          <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                                            <Truck className="w-3.5 h-3.5 text-slate-400" />
+                                            Courier Logistics
+                                          </span>
+                                        </div>
+
+                                        {ord.courierBooking ? (
+                                          <div className="space-y-2 text-[11px]">
+                                            <div className="flex items-center justify-between">
+                                              <span className="font-bold text-slate-800">
+                                                {ord.courierBooking.provider}
+                                              </span>
+                                              <span
+                                                className={`text-[10px] font-bold uppercase ${
+                                                  (ord.courierStatus || ord.shippingStatus) === 'Delivered'
+                                                    ? 'text-emerald-700'
+                                                    : (ord.courierStatus || ord.shippingStatus) === 'Cancelled'
+                                                    ? 'text-rose-700'
+                                                    : 'text-sky-700'
+                                                }`}
+                                              >
+                                                {ord.courierStatus || ord.shippingStatus}
+                                              </span>
+                                            </div>
+                                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 font-mono text-slate-800 font-semibold text-[11px] tabular-nums">
+                                              {ord.courierBooking.waybillId}
+                                            </div>
+                                            <div className="flex items-center justify-between gap-2">
+                                              <div className="flex items-center gap-2">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    copyTrackingLink(
+                                                      ord.courierBooking!.trackingUrl,
+                                                      ord.courierBooking!.waybillId
+                                                    )
+                                                  }
+                                                  className="text-rose-600 hover:text-rose-700 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                                >
+                                                  <Copy className="w-3 h-3" />
+                                                  <span>
+                                                    {copiedTrackingId === ord.courierBooking.waybillId ? 'Copied!' : 'Copy'}
+                                                  </span>
+                                                </button>
+                                                <a
+                                                  href={
+                                                    ord.courierBooking.trackingUrl ||
+                                                    `https://steadfast.com.bd/t/${ord.courierBooking.waybillId}`
+                                                  }
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  className="text-slate-500 hover:text-slate-800 inline-flex items-center gap-0.5 text-[11px]"
+                                                  title="Open live tracking page"
+                                                >
+                                                  <ExternalLink className="w-3 h-3" />
+                                                  <span>Track</span>
+                                                </a>
+                                              </div>
+                                              <button
+                                                type="button"
+                                                disabled={syncingOrderId === ord.id || !hasPermission('canManageOrders')}
+                                                onClick={() => handleSyncSingleCourier(ord.id)}
+                                                className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold inline-flex items-center gap-1 transition-colors disabled:opacity-50 cursor-pointer"
+                                              >
+                                                <RefreshCw
+                                                  className={`w-3 h-3 ${
+                                                    syncingOrderId === ord.id ? 'animate-spin text-purple-700' : ''
+                                                  }`}
+                                                />
+                                                <span>Sync</span>
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <div className="space-y-2">
+                                            <div className="flex items-center gap-1.5">
+                                              <select
+                                                id={`courier-select-${ord.id}`}
+                                                value={activeDefaultCourier}
+                                                onChange={(e) =>
+                                                  setRowSelectedCouriers((prev) => ({
+                                                    ...prev,
+                                                    [ord.id]: e.target.value,
+                                                  }))
+                                                }
+                                                className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
+                                                title="Select courier service"
+                                              >
+                                                {courierConfigs.map((c) => (
+                                                  <option key={c.id || c.code} value={c.code || c.name}>
+                                                    {c.name} {c.isActive ? '' : '(Inactive)'}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </div>
+
+                                            {ord.shippingStatus === 'Pending' && (
+                                              <button
+                                                type="button"
+                                                disabled={isBookingSteadfast === ord.id || !hasPermission('canManageOrders')}
+                                                onClick={() =>
+                                                  handleOneClickCourierBooking(ord, rowSelectedCouriers[ord.id])
+                                                }
+                                                className="w-full px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                              >
+                                                {isBookingSteadfast === ord.id ? (
+                                                  <>
+                                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                                    <span>Booking...</span>
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <Truck className="w-3.5 h-3.5" />
+                                                    <span>Send to {resolvedCourierName}</span>
+                                                  </>
+                                                )}
+                                              </button>
+                                            )}
+
+                                            {steadfastNotice && steadfastNotice.id === ord.id && (
+                                              <div className="p-1.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[10px] text-emerald-800 font-semibold">
+                                                ✓ {steadfastNotice.message}
+                                              </div>
+                                            )}
+
+                                            <button
+                                              id={`send-courier-btn-${ord.id}`}
+                                              type="button"
+                                              disabled={!hasPermission('canManageOrders')}
+                                              onClick={() =>
+                                                openCourierBookingModal(ord, rowSelectedCouriers[ord.id])
+                                              }
+                                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                            >
+                                              <Send className="w-3 h-3 text-blue-600" />
+                                              <span>Enter Parcel (API)</span>
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                const nextStatus =
+                                                  ord.shippingStatus === 'Shipped' ? 'Delivered' : 'Shipped';
+                                                handleSkipCourierStatusChange(ord.id, nextStatus);
+                                              }}
+                                              className="text-[11px] text-slate-500 hover:text-slate-800 underline block cursor-pointer"
+                                              title="Update status directly without calling Courier API"
+                                            >
+                                              Skip Courier Booking
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 flex-wrap">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenOrderInvoice(ord)}
+                                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                                        >
+                                          <Printer className="w-3 h-3" />
+                                          <span>Invoice</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={!hasPermission('canManageOrders')}
+                                          onClick={() => openEditOrderModal(ord)}
+                                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 font-semibold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                                        >
+                                          <Edit2 className="w-3 h-3" />
+                                          <span>Edit</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={!hasPermission('canManageOrders')}
+                                          onClick={() => handleDeleteOrder(ord)}
+                                          className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-600 font-semibold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                          <span>Delete</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
                         );
                       })
                     )}

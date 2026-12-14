@@ -489,7 +489,7 @@ export const AuthModal: React.FC = () => {
                   >
                     <span className="flex items-center gap-2">
                       <KeyRound className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>Preview Mode: Set Up Admin Password</span>
+                      <span>Preview Mode: Set Admin Email & Password</span>
                     </span>
                     {isPreviewSetupOpen ? (
                       <ChevronUp className="w-4 h-4 text-amber-700 shrink-0" />
@@ -505,7 +505,7 @@ export const AuthModal: React.FC = () => {
                       className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 animate-fadeIn"
                     >
                       <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Set a temporary admin password for this AI Studio preview only (your live Cloudflare database and files remain untouched).
+                        Set a temporary admin email &amp; password for this AI Studio preview only (your live Cloudflare database and deployment remain untouched).
                       </p>
 
                       <div>
