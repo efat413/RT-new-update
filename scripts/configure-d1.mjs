@@ -78,12 +78,12 @@ export function validateD1Credentials({ databaseName, databaseId }) {
 
 export function applyD1ToToml(tomlContent, databaseName, databaseId) {
   let updated = tomlContent;
-  const patterns = [
-    {
-      regex: /^(D1_DATABASE_NAME\s*=\s*)"[^"]*"/m,
-      replacement: `$1"${databaseName}"`,
-      label: 'D1_DATABASE_NAME',
-    },
+  const optionalVarRegex = /^(D1_DATABASE_NAME\s*=\s*)"[^"]*"/m;
+  if (optionalVarRegex.test(updated)) {
+    updated = updated.replace(optionalVarRegex, `$1"${databaseName}"`);
+  }
+
+  const requiredPatterns = [
     {
       regex: /^(database_name\s*=\s*)"[^"]*"/m,
       replacement: `$1"${databaseName}"`,
@@ -96,7 +96,7 @@ export function applyD1ToToml(tomlContent, databaseName, databaseId) {
     },
   ];
 
-  for (const { regex, replacement, label } of patterns) {
+  for (const { regex, replacement, label } of requiredPatterns) {
     if (!regex.test(updated)) {
       throw new Error(`Could not find "${label}" field in wrangler.toml.`);
     }
@@ -108,7 +108,11 @@ export function applyD1ToToml(tomlContent, databaseName, databaseId) {
 
 export function applyD1ToJson(jsonContent, databaseName, databaseId) {
   const parsed = JSON.parse(jsonContent);
-  if (parsed.vars && typeof parsed.vars === 'object') {
+  if (
+    parsed.vars &&
+    typeof parsed.vars === 'object' &&
+    Object.prototype.hasOwnProperty.call(parsed.vars, 'D1_DATABASE_NAME')
+  ) {
     parsed.vars.D1_DATABASE_NAME = databaseName;
   }
   if (!Array.isArray(parsed.d1_databases) || parsed.d1_databases.length === 0) {
@@ -144,12 +148,21 @@ export function injectD1Config({
   }
 
   if (ifEnv) {
-    if (
-      !targetName ||
-      !targetId ||
-      targetName === PLACEHOLDER_D1_NAME ||
-      targetId === PLACEHOLDER_D1_ID
-    ) {
+    const hasBoth =
+      Boolean(targetName) &&
+      Boolean(targetId) &&
+      targetName !== PLACEHOLDER_D1_NAME &&
+      targetId !== PLACEHOLDER_D1_ID;
+
+    if (!hasBoth) {
+      const isCloudflareCI = Boolean(
+        env.WORKERS_CI || env.WORKERS_CI_BRANCH || env.WORKERS_CI_BUILD_UUID || env.CF_PAGES
+      );
+      if (isCloudflareCI) {
+        throw new Error(
+          'Missing D1_DATABASE_NAME or D1_DATABASE_ID in Cloudflare Build variables. Note: Worker runtime "Variables and Secrets" are NOT available during build/deploy. Add D1_DATABASE_NAME and D1_DATABASE_ID under Cloudflare Dashboard -> Workers & Pages -> Settings -> Build -> Variables and secrets.'
+        );
+      }
       return { skipped: true, changed: false };
     }
   }

@@ -15,7 +15,6 @@ import {
 const SAMPLE_TOML = `name = "test-worker"
 [vars]
 APP_URL = "https://example.com"
-D1_DATABASE_NAME = "${PLACEHOLDER_D1_NAME}"
 
 [[d1_databases]]
 binding = "DB"
@@ -29,7 +28,6 @@ const SAMPLE_JSON = `${JSON.stringify(
     name: 'test-worker',
     vars: {
       APP_URL: 'https://example.com',
-      D1_DATABASE_NAME: PLACEHOLDER_D1_NAME,
     },
     d1_databases: [
       {
@@ -87,7 +85,7 @@ describe('configure-d1 secret injection', () => {
     ).toThrow(/Invalid D1_DATABASE_ID/);
   });
 
-  it('injects D1 credentials from env and restores placeholders cleanly', () => {
+  it('injects D1 credentials from env without re-adding D1_DATABASE_NAME into vars and restores cleanly', () => {
     const dbName = 'test-store-db';
     const dbId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 
@@ -104,14 +102,14 @@ describe('configure-d1 secret injection', () => {
     });
 
     const updatedToml = fs.readFileSync(path.join(tempDir, 'wrangler.toml'), 'utf8');
-    expect(updatedToml).toContain(`D1_DATABASE_NAME = "${dbName}"`);
     expect(updatedToml).toContain(`database_name = "${dbName}"`);
     expect(updatedToml).toContain(`database_id = "${dbId}"`);
+    expect(updatedToml).not.toContain('D1_DATABASE_NAME =');
     expect(updatedToml).not.toContain(PLACEHOLDER_D1_NAME);
     expect(updatedToml).not.toContain(PLACEHOLDER_D1_ID);
 
     const updatedJson = JSON.parse(fs.readFileSync(path.join(tempDir, 'wrangler.json'), 'utf8'));
-    expect(updatedJson.vars.D1_DATABASE_NAME).toBe(dbName);
+    expect(updatedJson.vars.D1_DATABASE_NAME).toBeUndefined();
     expect(updatedJson.d1_databases[0].database_name).toBe(dbName);
     expect(updatedJson.d1_databases[0].database_id).toBe(dbId);
 
@@ -121,7 +119,7 @@ describe('configure-d1 secret injection', () => {
     expect(fs.readFileSync(path.join(tempDir, 'wrangler.json'), 'utf8')).toBe(SAMPLE_JSON);
   });
 
-  it('skips cleanly under --if-env when secrets are not set', () => {
+  it('skips cleanly under --if-env when secrets are not set outside Cloudflare CI', () => {
     const result = injectD1Config({
       rootDir: tempDir,
       env: {},
@@ -131,6 +129,16 @@ describe('configure-d1 secret injection', () => {
     expect(result).toEqual({ skipped: true, changed: false });
     expect(fs.readFileSync(path.join(tempDir, 'wrangler.toml'), 'utf8')).toBe(SAMPLE_TOML);
     expect(fs.readFileSync(path.join(tempDir, 'wrangler.json'), 'utf8')).toBe(SAMPLE_JSON);
+  });
+
+  it('fails fast with clear instructions in Cloudflare Workers Builds when Build variables are missing', () => {
+    expect(() =>
+      injectD1Config({
+        rootDir: tempDir,
+        env: { WORKERS_CI: '1' },
+        ifEnv: true,
+      })
+    ).toThrow(/Settings -> Build -> Variables and secrets/);
   });
 
   it('reads fallback credentials from local .dev.vars when env is unset', () => {
@@ -154,7 +162,7 @@ describe('configure-d1 secret injection', () => {
 
   it('rejects malformed wrangler configs cleanly', () => {
     expect(() => applyD1ToToml('name = "x"', 'db', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')).toThrow(
-      /D1_DATABASE_NAME/
+      /database_name/
     );
     expect(() => applyD1ToJson('{}', 'db', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')).toThrow(
       /d1_databases/

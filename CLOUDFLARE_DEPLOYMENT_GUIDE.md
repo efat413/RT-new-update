@@ -32,10 +32,10 @@ npm run d1:migrate
 2. Push to `main`. The workflow injects `D1_DATABASE_NAME` and `D1_DATABASE_ID` into `wrangler.toml` and `wrangler.json` in memory/CI runner only before running D1 migrations and `wrangler deploy`.
 
 #### Option B: Automated Git CI (Cloudflare Workers Builds)
-1. In Cloudflare Dashboard: **Workers & Pages > Overview > rongdhonutrade > Settings > Build > Variables and secrets**, add:
+1. In Cloudflare Dashboard: **Workers & Pages > Overview > rongdhonutrade > Settings > Build > Variables and secrets** (important: add under **Build**, NOT under Runtime *Variables and Secrets*):
    - `D1_DATABASE_NAME`
    - `D1_DATABASE_ID`
-2. During `npm run build`, `scripts/configure-d1.mjs --if-env` automatically populates `wrangler.toml` and `wrangler.json` before deployment.
+2. During `npm run build`, `scripts/configure-d1.mjs --if-env` automatically populates `wrangler.toml` and `wrangler.json` before `wrangler deploy`.
 3. In Cloudflare Dashboard: **Workers & Pages > Overview > rongdhonutrade > Settings > Bindings**:
    - Ensure D1 Database binding is bound:
      - Variable name: `DB`
