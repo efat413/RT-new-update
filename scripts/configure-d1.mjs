@@ -289,13 +289,15 @@ function main() {
     if (hasPlaceholderInJson || hasPlaceholderInToml) {
       const hasName = Boolean(stripSurroundingQuotes(process.env.D1_DATABASE_NAME));
       const hasId = Boolean(stripSurroundingQuotes(process.env.D1_DATABASE_ID));
+      const branch = process.env.WORKERS_CI_BRANCH || process.env.CF_PAGES_BRANCH || '';
+      const branchHint = branch ? ` Branch: "${branch}".` : '';
       const relatedKeys = Object.keys(process.env)
         .filter((k) => /d1|database/i.test(k))
         .sort();
       const relatedHint =
         relatedKeys.length > 0 ? ` Detected related env keys: [${relatedKeys.join(', ')}].` : '';
       throw new Error(
-        `D1 build secrets not found in CI build environment (D1_DATABASE_NAME: ${hasName ? 'SET' : 'MISSING'}, D1_DATABASE_ID: ${hasId ? 'SET' : 'MISSING'}).${relatedHint} ` +
+        `D1 build secrets not found in CI build environment (D1_DATABASE_NAME: ${hasName ? 'SET' : 'MISSING'}, D1_DATABASE_ID: ${hasId ? 'SET' : 'MISSING'}).${branchHint}${relatedHint} ` +
           'In Cloudflare Dashboard, add BOTH variables under "Workers & Pages > rongdhonutrade > Settings > Build > Variables and secrets" (NOT under Runtime Variables & Secrets).'
       );
     }
