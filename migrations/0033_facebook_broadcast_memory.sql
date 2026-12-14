@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0033: Facebook Broadcast Sent Memory
--- Target Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: Configured via D1_DATABASE_NAME / D1_DATABASE_ID
 --
 -- Tracks which Facebook Messenger recipients (PSIDs) have already
 -- been sent a broadcast so subsequent broadcasts target only new

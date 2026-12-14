@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0028: Facebook Broadcaster Saved Message Templates
--- Target Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: Configured via D1_DATABASE_NAME / D1_DATABASE_ID
 --
 -- Safe additive schema for storing reusable custom message templates in Cloudflare D1.
 -- Supports template name, message variations/content, optional Meta message tag,

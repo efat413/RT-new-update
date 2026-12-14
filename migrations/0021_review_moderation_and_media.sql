@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0021: Review Moderation & Photo Metadata
--- Target Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: Configured via D1_DATABASE_NAME / D1_DATABASE_ID
 --
 -- Adds review moderation fields (pending, approved, rejected),
 -- photo metadata (images_json array of storage keys/URLs),

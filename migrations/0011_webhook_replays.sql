@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0011: Webhook Replay Deduplication Store
--- Target Database: rondhonutrade
+-- Target Database: Configured via D1_DATABASE_NAME / D1_DATABASE_ID
 --
 -- Safe & idempotent schema update:
 -- 1. Creates webhook_replays table for distributed edge replay protection

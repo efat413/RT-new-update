@@ -1,9 +1,9 @@
 -- ==============================================================
 -- Cloudflare D1 Database Schema for Rongdhonu Trade E-Commerce
--- Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Database: Configured via D1_DATABASE_NAME / D1_DATABASE_ID secrets
 --
 -- Apply to Cloudflare D1 with:
---   npx wrangler d1 execute rondhonutrade --remote --file=./schema.sql
+--   npm run d1:migrate
 -- ==============================================================
 
 -- 1. PRODUCTS TABLE

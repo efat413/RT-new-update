@@ -1,6 +1,6 @@
 -- ==============================================================
 -- Cloudflare D1 Migration 0004: Product Buying Price & Expense Tracking
--- Target Database: rondhonutrade (ID: 3276795d-5593-42c0-8e14-947f3ab1172b)
+-- Target Database: Configured via D1_DATABASE_NAME / D1_DATABASE_ID
 --
 -- Safe & idempotent schema update:
 -- 1. Adds buying_price to products

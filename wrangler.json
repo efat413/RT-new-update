@@ -21,7 +21,7 @@
   "vars": {
     "APP_URL": "https://rongdhonutrade.com",
     "D1_BINDING_NAME": "DB",
-    "D1_DATABASE_NAME": "rondhonutrade",
+    "D1_DATABASE_NAME": "__D1_DATABASE_NAME__",
     "RESEND_FROM_EMAIL": "support@rongdhonutrade.com",
     "SUPER_ADMIN_EMAILS": "cmt413uec@gmail.com"
   },
@@ -33,8 +33,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "rondhonutrade",
-      "database_id": "3276795d-5593-42c0-8e14-947f3ab1172b",
+      "database_name": "__D1_DATABASE_NAME__",
+      "database_id": "__D1_DATABASE_ID__",
       "migrations_dir": "migrations"
     }
   ]
