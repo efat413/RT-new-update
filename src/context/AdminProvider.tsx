@@ -71,6 +71,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSettings,
     coupons,
     setCoupons,
+    refreshCoupons,
     setFeaturedProducts,
     setHomepageCategoryProducts,
     setCategoryListingProducts,
@@ -383,8 +384,9 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     if (isAdminLoggedIn && !isAuthInitializing && currentUser) {
       loadAdminAllProducts();
+      refreshCoupons();
     }
-  }, [isAdminLoggedIn, isAuthInitializing, currentUser, loadAdminAllProducts]);
+  }, [isAdminLoggedIn, isAuthInitializing, currentUser, loadAdminAllProducts, refreshCoupons]);
 
   // Courier Configs
   const [courierConfigs, setCourierConfigs] = useState<CourierApiConfig[]>(() => {

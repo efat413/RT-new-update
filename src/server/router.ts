@@ -42,6 +42,7 @@ import {
   mediaAssetExistsInD1,
   // Coupons
   getAllCoupons,
+  getCouponByCode,
   insertCoupon,
   updateCouponInD1,
   deleteCouponFromD1,
@@ -4900,6 +4901,94 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         console.error('Error creating coupon:', err);
         return jsonResponse({ success: false, error: 'Internal server error.' }, 500);
       }
+    }
+  }
+
+  if (path === '/api/coupons/validate' && method === 'POST') {
+    const { data: body, errorResponse: jsonErr } = await safeParseJson(request);
+    if (jsonErr) return jsonErr;
+
+    try {
+      const cleanCode = String(body?.code || '').trim().toUpperCase();
+      if (!cleanCode) {
+        return jsonResponse({ success: false, error: 'Please enter a promo code or voucher.' }, 400);
+      }
+
+      const subtotal = Math.max(0, Number(body?.subtotal) || 0);
+      const deliveryFee = Math.max(0, Number(body?.deliveryFee) || 0);
+      const rawPhone = typeof body?.phone === 'string' ? body.phone.replace(/\D/g, '') : '';
+
+      const coupon = await getCouponByCode(env.DB, cleanCode);
+      if (!coupon || !coupon.isActive) {
+        return jsonResponse({
+          success: false,
+          error: `Promo code "${cleanCode}" is invalid or expired.`,
+        }, 404);
+      }
+
+      if (coupon.maxUses != null && coupon.maxUses > 0 && (coupon.usedCount ?? 0) >= coupon.maxUses) {
+        return jsonResponse({
+          success: false,
+          error: `Promo code "${coupon.code}" has reached its maximum usage limit.`,
+        }, 400);
+      }
+
+      if (coupon.onePerCustomer && rawPhone.length >= 11) {
+        const suffix11 = rawPhone.slice(-11);
+        const prevUsage = await env.DB
+          .prepare(
+            `SELECT id FROM orders
+             WHERE UPPER(coupon_code) = ?
+               AND shipping_status != 'Cancelled'
+               AND (customer_phone = ? OR customer_phone LIKE ?)
+             LIMIT 1`
+          )
+          .bind(coupon.code.toUpperCase(), rawPhone, `%${suffix11}`)
+          .first<{ id: string }>();
+        if (prevUsage) {
+          return jsonResponse({
+            success: false,
+            error: `You have already used promo code "${coupon.code}" with this phone number.`,
+          }, 400);
+        }
+      }
+
+      if (coupon.minSpend && subtotal < coupon.minSpend) {
+        return jsonResponse({
+          success: false,
+          error: `Coupon "${coupon.code}" requires minimum purchase of ৳${Number(coupon.minSpend).toLocaleString()} (Current: ৳${subtotal.toLocaleString()}).`,
+        }, 400);
+      }
+
+      let discountAmount = 0;
+      if (coupon.discountType === 'percentage') {
+        const clampedPct = Math.min(100, Math.max(0, Number(coupon.discountValue) || 0));
+        discountAmount = Math.round((subtotal * clampedPct) / 100);
+      } else if (coupon.discountType === 'fixed') {
+        discountAmount = Math.min(subtotal, Math.max(0, Number(coupon.discountValue) || 0));
+      } else if (coupon.discountType === 'free_shipping') {
+        discountAmount = deliveryFee;
+      }
+
+      return jsonResponse({
+        success: true,
+        discountAmount,
+        message: `Coupon "${coupon.code}" applied! You saved ৳${discountAmount.toLocaleString()}.`,
+        coupon: {
+          code: coupon.code,
+          discountType: coupon.discountType,
+          discountValue: coupon.discountValue,
+          minSpend: coupon.minSpend,
+          description: coupon.description,
+          isActive: coupon.isActive,
+          maxUses: coupon.maxUses ?? null,
+          usedCount: coupon.usedCount ?? 0,
+          onePerCustomer: Boolean(coupon.onePerCustomer),
+        },
+      });
+    } catch (err: any) {
+      console.error('Error validating coupon:', err);
+      return jsonResponse({ success: false, error: 'Failed to validate promo code. Please try again.' }, 500);
     }
   }
 

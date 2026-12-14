@@ -40,6 +40,8 @@ export const CheckoutSection: React.FC = () => {
     setRecentSuccessOrder,
     currentUser,
     applyCoupon,
+    validateCoupon,
+    refreshCoupons,
     coupons,
   } = useStore();
 
@@ -108,20 +110,64 @@ export const CheckoutSection: React.FC = () => {
   const effectiveDiscount = appliedCoupon?.discountType === 'free_shipping' ? deliveryFee : discountAmount;
   const grandTotal = Math.max(0, cartSubtotal + deliveryFee - effectiveDiscount);
 
-  const handleApplyPromo = (codeToApply?: string) => {
+  const [isValidatingPromo, setIsValidatingPromo] = useState(false);
+
+  // Sync active coupons from server once checkout opens
+  useEffect(() => {
+    void refreshCoupons();
+  }, [refreshCoupons]);
+
+  // Recalculate or clear applied promo if cart subtotal / delivery fee changes
+  useEffect(() => {
+    if (!appliedCoupon) return;
+    if (appliedCoupon.minSpend && cartSubtotal < appliedCoupon.minSpend) {
+      setAppliedCoupon(null);
+      setDiscountAmount(0);
+      setPromoFeedback({
+        type: 'error',
+        text: `Coupon "${appliedCoupon.code}" removed: requires minimum purchase of ৳${appliedCoupon.minSpend.toLocaleString()}.`,
+      });
+      return;
+    }
+    if (appliedCoupon.discountType === 'percentage') {
+      setDiscountAmount(Math.round((cartSubtotal * Math.min(100, Math.max(0, Number(appliedCoupon.discountValue) || 0))) / 100));
+    } else if (appliedCoupon.discountType === 'fixed') {
+      setDiscountAmount(Math.min(cartSubtotal, Math.max(0, Number(appliedCoupon.discountValue) || 0)));
+    } else if (appliedCoupon.discountType === 'free_shipping') {
+      setDiscountAmount(deliveryFee);
+    }
+  }, [cartSubtotal, deliveryFee, appliedCoupon]);
+
+  const handleApplyPromo = async (codeToApply?: string) => {
     const code = (codeToApply || promoCodeInput).trim().toUpperCase();
     if (!code) {
       setPromoFeedback({ type: 'error', text: 'Please enter a promo code or voucher.' });
       return;
     }
-    const result = applyCoupon(code, cartSubtotal, deliveryFee);
-    if (result.success && result.coupon) {
-      setAppliedCoupon(result.coupon);
-      setDiscountAmount(result.discountAmount);
-      setPromoFeedback({ type: 'success', text: result.message || 'Promo applied successfully!' });
-      setPromoCodeInput(result.coupon.code);
-    } else {
-      setPromoFeedback({ type: 'error', text: result.message || 'Invalid or expired promo code.' });
+    if (isValidatingPromo) return;
+    setIsValidatingPromo(true);
+    try {
+      const result = await validateCoupon(code, cartSubtotal, deliveryFee, phone.trim() || undefined);
+      if (result.success && result.coupon) {
+        setAppliedCoupon(result.coupon);
+        setDiscountAmount(result.discountAmount);
+        setPromoFeedback({ type: 'success', text: result.message || 'Promo applied successfully!' });
+        setPromoCodeInput(result.coupon.code);
+      } else {
+        setPromoFeedback({ type: 'error', text: result.message || 'Invalid or expired promo code.' });
+      }
+    } catch {
+      const fallback = applyCoupon(code, cartSubtotal, deliveryFee);
+      if (fallback.success && fallback.coupon) {
+        setAppliedCoupon(fallback.coupon);
+        setDiscountAmount(fallback.discountAmount);
+        setPromoFeedback({ type: 'success', text: fallback.message || 'Promo applied successfully!' });
+        setPromoCodeInput(fallback.coupon.code);
+      } else {
+        setPromoFeedback({ type: 'error', text: fallback.message || 'Invalid or expired promo code.' });
+      }
+    } finally {
+      setIsValidatingPromo(false);
     }
   };
 
@@ -839,10 +885,11 @@ export const CheckoutSection: React.FC = () => {
                 />
                 <button
                   type="button"
-                  onClick={() => handleApplyPromo()}
-                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold transition-colors cursor-pointer active:scale-95"
+                  disabled={isValidatingPromo}
+                  onClick={() => { void handleApplyPromo(); }}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black disabled:opacity-60 text-white text-xs font-bold transition-colors cursor-pointer active:scale-95"
                 >
-                  Apply
+                  {isValidatingPromo ? 'Checking...' : 'Apply'}
                 </button>
               </div>
 

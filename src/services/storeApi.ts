@@ -810,6 +810,43 @@ export const couponsApi = {
     }
     return true;
   },
+
+  async validate(params: {
+    code: string;
+    subtotal: number;
+    deliveryFee: number;
+    phone?: string;
+  }): Promise<{
+    success: boolean;
+    discountAmount: number;
+    message: string;
+    coupon?: Coupon;
+    isNetworkError?: boolean;
+  }> {
+    const res = await apiRequest<{
+      success: boolean;
+      discountAmount: number;
+      message: string;
+      coupon?: Coupon;
+    }>(`${API_BASE}/coupons/validate`, {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+    if (res.success && res.data) {
+      return {
+        success: true,
+        discountAmount: Number(res.data.discountAmount) || 0,
+        message: res.data.message || 'Promo applied successfully!',
+        coupon: res.data.coupon,
+      };
+    }
+    return {
+      success: false,
+      discountAmount: 0,
+      message: res.error || 'Invalid or expired promo code.',
+      isNetworkError: res.status === 0 || res.status === 408,
+    };
+  },
 };
 
 // ==========================================

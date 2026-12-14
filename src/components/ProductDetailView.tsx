@@ -54,6 +54,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ productId 
     wishlist,
     toggleWishlist,
     reviews,
+    refreshReviews,
     addProductReview,
     deleteProductReview,
     copyProductLink,
@@ -128,6 +129,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ productId 
 
   // Use the fetched product or the matching one from products (matches by slug, id, or normalized title)
   const product = (matchesProduct(singleProduct) ? singleProduct : null) || products.find((p) => matchesProduct(p)) || null;
+
+  // Fetch approved customer reviews live from server when viewing a product
+  const fetchedReviewsProdIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!product?.id) return;
+    if (fetchedReviewsProdIdRef.current === product.id) return;
+    fetchedReviewsProdIdRef.current = product.id;
+    void refreshReviews(product.id);
+  }, [product?.id, refreshReviews]);
 
   // Fetch product directly from server on mount or when productId prop changes
   useEffect(() => {

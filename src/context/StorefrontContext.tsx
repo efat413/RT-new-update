@@ -128,18 +128,25 @@ export interface StorefrontContextType {
 
   coupons: Coupon[];
   setCoupons: React.Dispatch<React.SetStateAction<Coupon[]>>;
+  refreshCoupons: () => Promise<Coupon[]>;
   applyCoupon: (
     code: string,
     subtotal: number,
     deliveryFee: number
   ) => { success: boolean; discountAmount: number; message: string; coupon?: Coupon };
+  validateCoupon: (
+    code: string,
+    subtotal: number,
+    deliveryFee: number,
+    phone?: string
+  ) => Promise<{ success: boolean; discountAmount: number; message: string; coupon?: Coupon }>;
 
   reviews: ProductReview[];
   setReviews: React.Dispatch<React.SetStateAction<ProductReview[]>>;
   refreshReviews: (productId?: string) => Promise<void>;
   updateProductReviewStatus: (reviewId: string, newStatus: ReviewStatus) => Promise<ProductReview>;
   addProductReview: (review: Omit<ProductReview, 'id' | 'createdAt'>) => Promise<{ success: boolean; status?: ReviewStatus; message?: string }>;
-  deleteProductReview: (reviewId: string) => void;
+  deleteProductReview: (reviewId: string) => Promise<void>;
   getProductReviews: (productId: string) => ProductReview[];
 
   orders: Order[];
@@ -208,6 +215,13 @@ function getInitialSsrHomepage(): {
 } | null {
   if (typeof window === 'undefined') return null;
   try {
+    const el = document.getElementById('initial-homepage-data');
+    if (el?.textContent) {
+      const parsed = JSON.parse(el.textContent);
+      if (parsed && typeof parsed === 'object' && (Array.isArray(parsed.categories) || Array.isArray(parsed.products))) {
+        return parsed;
+      }
+    }
     const data = (window as any).__INITIAL_HOMEPAGE__;
     if (data && typeof data === 'object' && (Array.isArray(data.categories) || Array.isArray(data.products))) {
       return data;
@@ -219,6 +233,13 @@ function getInitialSsrHomepage(): {
 function getInitialSsrProduct(): Product | null {
   if (typeof window === 'undefined') return null;
   try {
+    const el = document.getElementById('initial-product-data');
+    if (el?.textContent) {
+      const parsed = JSON.parse(el.textContent);
+      if (parsed && typeof parsed === 'object' && parsed.id) {
+        return parsed as Product;
+      }
+    }
     const prod = (window as any).__INITIAL_PRODUCT__;
     if (prod && typeof prod === 'object' && prod.id) {
       return prod as Product;
@@ -742,36 +763,28 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [isUserAccountModalOpen, setIsUserAccountModalOpen] = useState(false);
   const [userAccountModalTab, setUserAccountModalTab] = useState<'orders' | 'profile'>('orders');
 
-  // Coupons
-  const [coupons, setCoupons] = useState<Coupon[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.COUPONS);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const lastSavedCouponsRef = useRef<string | null>(null);
+  // Coupons (fetched live from server instead of relying on stale localStorage)
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
 
   useEffect(() => {
     try {
-      const data = JSON.stringify(coupons);
-      if (lastSavedCouponsRef.current === null) {
-        lastSavedCouponsRef.current = data;
-        const currentSaved = localStorage.getItem(STORAGE_KEYS.COUPONS);
-        if (currentSaved === data) {
-          return;
-        }
+      localStorage.removeItem(STORAGE_KEYS.COUPONS);
+      localStorage.removeItem(STORAGE_KEYS.REVIEWS);
+    } catch {}
+  }, []);
+
+  const refreshCoupons = useCallback(async (): Promise<Coupon[]> => {
+    try {
+      const fetched = await couponsApi.getAll();
+      if (Array.isArray(fetched)) {
+        setCoupons(fetched);
+        return fetched;
       }
-      if (lastSavedCouponsRef.current !== data) {
-        lastSavedCouponsRef.current = data;
-        localStorage.setItem(STORAGE_KEYS.COUPONS, data);
-      }
-    } catch (e) {
-      console.error('Error saving coupons', e);
+    } catch (err) {
+      console.warn('Failed to refresh coupons:', err);
     }
-  }, [coupons]);
+    return [];
+  }, []);
 
   const applyCoupon = useCallback((
     code: string,
@@ -818,36 +831,52 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [coupons]);
 
-  // Reviews
-  const [reviews, setReviews] = useState<ProductReview[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.REVIEWS);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
+  const validateCoupon = useCallback(async (
+    code: string,
+    subtotal: number,
+    deliveryFee: number,
+    phone?: string
+  ): Promise<{ success: boolean; discountAmount: number; message: string; coupon?: Coupon }> => {
+    const cleanCode = code.trim().toUpperCase();
+    if (!cleanCode) {
+      return { success: false, discountAmount: 0, message: 'Please enter a promo code or voucher.' };
     }
-  });
 
-  const lastSavedReviewsRef = useRef<string | null>(null);
+    const res = await couponsApi.validate({
+      code: cleanCode,
+      subtotal,
+      deliveryFee,
+      phone,
+    });
 
-  useEffect(() => {
-    try {
-      const data = JSON.stringify(reviews);
-      if (lastSavedReviewsRef.current === null) {
-        lastSavedReviewsRef.current = data;
-        const currentSaved = localStorage.getItem(STORAGE_KEYS.REVIEWS);
-        if (currentSaved === data) {
-          return;
-        }
-      }
-      if (lastSavedReviewsRef.current !== data) {
-        lastSavedReviewsRef.current = data;
-        localStorage.setItem(STORAGE_KEYS.REVIEWS, data);
-      }
-    } catch (e) {
-      console.error('Error saving reviews', e);
+    if (res.success && res.coupon) {
+      setCoupons((prev) => {
+        const exists = prev.some((c) => c.code.toUpperCase() === res.coupon!.code.toUpperCase());
+        return exists
+          ? prev.map((c) => (c.code.toUpperCase() === res.coupon!.code.toUpperCase() ? res.coupon! : c))
+          : [...prev, res.coupon!];
+      });
+      return {
+        success: true,
+        discountAmount: res.discountAmount,
+        message: res.message,
+        coupon: res.coupon,
+      };
     }
-  }, [reviews]);
+
+    if (res.isNetworkError && coupons.length > 0) {
+      return applyCoupon(cleanCode, subtotal, deliveryFee);
+    }
+
+    return {
+      success: false,
+      discountAmount: 0,
+      message: res.message || `Promo code "${cleanCode}" is invalid or expired.`,
+    };
+  }, [applyCoupon, coupons.length]);
+
+  // Reviews (authoritative from backend API)
+  const [reviews, setReviews] = useState<ProductReview[]>([]);
 
   const getProductReviews = useCallback((productId: string) => {
     return reviews.filter((r) => r.productId === productId);
@@ -930,10 +959,11 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [reviews, refreshReviews]);
 
-  const deleteProductReview = useCallback((reviewId: string) => {
+  const deleteProductReview = useCallback(async (reviewId: string) => {
     const target = reviews.find((r) => r.id === reviewId);
     if (!target) return;
     const prodId = target.productId;
+    const prevReviews = reviews;
     const updatedReviews = reviews.filter((r) => r.id !== reviewId);
     setReviews(updatedReviews);
 
@@ -955,11 +985,37 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       )
     );
 
-    showNotification(
-      'info',
-      'Review Removed 🗑️',
-      'The customer review has been deleted and rating score has been updated.'
-    );
+    try {
+      await reviewsApi.delete(reviewId);
+      showNotification(
+        'info',
+        'Review Removed 🗑️',
+        'The customer review has been deleted and rating score has been updated.'
+      );
+    } catch (err: any) {
+      setReviews(prevReviews);
+      const prevApproved = prevReviews.filter((r) => r.productId === prodId && r.status === 'approved');
+      const prevAvg =
+        prevApproved.length > 0
+          ? prevApproved.reduce((acc, r) => acc + r.rating, 0) / prevApproved.length
+          : 5.0;
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === prodId
+            ? {
+                ...p,
+                rating: Number(prevAvg.toFixed(1)),
+                reviewsCount: prevApproved.length,
+              }
+            : p
+        )
+      );
+      showNotification(
+        'error',
+        'Delete Failed',
+        err?.message || 'Could not delete the customer review from server.'
+      );
+    }
   }, [reviews, showNotification]);
 
   // Product Loading & Sync with active request tracking & AbortController
@@ -1119,8 +1175,8 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
-  // Public Homepage Initial Load
-  const hasInitializedStoreRef = useRef<boolean>(false);
+  // Public Homepage Initial Load (skip redundant fetch when SSR homepage payload already hydrated)
+  const hasInitializedStoreRef = useRef<boolean>(Boolean(ssrHomepage));
   const isInitializingStoreRef = useRef<boolean>(false);
 
   const refreshAllStoreData = useCallback(async (force = false): Promise<void> => {
@@ -1328,8 +1384,14 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [refreshAllStoreData]);
 
   useEffect(() => {
+    if (currentView === 'product' && !hasInitializedStoreRef.current) {
+      const timer = window.setTimeout(() => {
+        refreshAllStoreData();
+      }, 1200);
+      return () => window.clearTimeout(timer);
+    }
     refreshAllStoreData();
-  }, [refreshAllStoreData]);
+  }, [currentView, refreshAllStoreData]);
 
   // Server-side paginated product fetch for dedicated Category Listing and Search Views
   useEffect(() => {
@@ -1922,7 +1984,9 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     dismissNotification,
     coupons,
     setCoupons,
+    refreshCoupons,
     applyCoupon,
+    validateCoupon,
     reviews,
     setReviews,
     refreshReviews,
@@ -1996,7 +2060,9 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     showNotification,
     dismissNotification,
     coupons,
+    refreshCoupons,
     applyCoupon,
+    validateCoupon,
     reviews,
     addProductReview,
     deleteProductReview,

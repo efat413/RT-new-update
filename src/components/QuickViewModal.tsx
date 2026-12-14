@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -48,6 +48,7 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product: propPro
     wishlist,
     toggleWishlist,
     reviews,
+    refreshReviews,
     addProductReview,
     deleteProductReview,
     copyProductLink,
@@ -94,6 +95,18 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product: propPro
   const [activeTab, setActiveTab] = useState<'overview' | 'reviews'>('overview');
   const [isFullscreenOpen, setIsFullscreenOpen] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
+
+  // Fetch approved customer reviews live from server when opening QuickView
+  const fetchedReviewsProdIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!product?.id) {
+      fetchedReviewsProdIdRef.current = null;
+      return;
+    }
+    if (fetchedReviewsProdIdRef.current === product.id) return;
+    fetchedReviewsProdIdRef.current = product.id;
+    void refreshReviews(product.id);
+  }, [product?.id, refreshReviews]);
 
   // Track ProductView / ViewContent event to Meta, TikTok, and GTM
   useEffect(() => {

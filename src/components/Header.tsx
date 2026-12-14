@@ -75,8 +75,26 @@ export const Header: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isTrackingDropdownOpen, setIsTrackingDropdownOpen] = useState(false);
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState(false);
+  const [localSearchQuery, setLocalSearchQuery] = useState(searchQuery);
   const profileDropdownRef = useRef<HTMLDivElement>(null);
   const trackingDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Keep local search input synced if searchQuery is cleared/changed externally
+  useEffect(() => {
+    setLocalSearchQuery(searchQuery);
+  }, [searchQuery]);
+
+  // Debounce live search queries (300ms) to avoid hammering D1/API on every keystroke
+  useEffect(() => {
+    if (localSearchQuery === searchQuery) return;
+    const timer = setTimeout(() => {
+      setSearchQuery(localSearchQuery);
+      if (localSearchQuery.trim() && currentView !== 'store') {
+        setCurrentView('store');
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [localSearchQuery, searchQuery, setSearchQuery, currentView, setCurrentView]);
 
   // Close profile dropdown when clicking outside
   useEffect(() => {
@@ -258,19 +276,27 @@ export const Header: React.FC = () => {
             <input
               id="header-search-input"
               type="text"
-              value={searchQuery}
+              value={localSearchQuery}
               onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (currentView !== 'store') {
-                  setCurrentView('store');
+                setLocalSearchQuery(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setSearchQuery(localSearchQuery);
+                  if (currentView !== 'store') {
+                    setCurrentView('store');
+                  }
                 }
               }}
               placeholder="Search products..."
               className="w-full pl-9 pr-8 py-2 bg-slate-100/90 hover:bg-slate-100 focus:bg-white border border-slate-200/90 focus:border-rose-500 rounded-xl text-xs sm:text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500/20 transition-all shadow-2xs"
             />
-            {searchQuery && (
+            {localSearchQuery && (
               <button
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setLocalSearchQuery('');
+                  setSearchQuery('');
+                }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
                 title="Clear search"
               >

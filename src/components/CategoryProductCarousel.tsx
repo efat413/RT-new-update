@@ -20,42 +20,53 @@ const CategoryProductCarouselComponent: React.FC<CategoryProductCarouselProps> =
   const [isIntersected, setIsIntersected] = useState<boolean>(
     () => priorityFirst || (typeof window !== 'undefined' && typeof IntersectionObserver === 'undefined')
   );
+  const [isCurrentlyVisible, setIsCurrentlyVisible] = useState<boolean>(true);
   const [startIndex, setStartIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isDesktop, setIsDesktop] = useState(
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
 
-  // Progressive Viewport IntersectionObserver
+  // Progressive Viewport IntersectionObserver (mount cards once within 700px, pause timer when offscreen)
   useEffect(() => {
-    if (isIntersected) return;
     if (typeof IntersectionObserver === 'undefined') {
       setIsIntersected(true);
+      setIsCurrentlyVisible(true);
       return;
     }
 
-    const observer = new IntersectionObserver(
+    const mountObserver = isIntersected
+      ? null
+      : new IntersectionObserver(
+          (entries) => {
+            const [entry] = entries;
+            if (entry && (entry.isIntersecting || entry.intersectionRatio > 0)) {
+              setIsIntersected(true);
+              mountObserver?.disconnect();
+            }
+          },
+          { root: null, rootMargin: '700px 0px', threshold: 0 }
+        );
+
+    const visibilityObserver = new IntersectionObserver(
       (entries) => {
         const [entry] = entries;
-        if (entry && (entry.isIntersecting || entry.intersectionRatio > 0)) {
-          setIsIntersected(true);
-          observer.disconnect();
+        if (entry) {
+          setIsCurrentlyVisible(entry.isIntersecting || entry.intersectionRatio > 0);
         }
       },
-      {
-        root: null,
-        rootMargin: '700px 0px',
-        threshold: 0,
-      }
+      { root: null, rootMargin: '100px 0px', threshold: 0 }
     );
 
     const el = sectionRef.current;
     if (el) {
-      observer.observe(el);
+      if (mountObserver) mountObserver.observe(el);
+      visibilityObserver.observe(el);
     }
 
     return () => {
-      observer.disconnect();
+      mountObserver?.disconnect();
+      visibilityObserver.disconnect();
     };
   }, [isIntersected]);
 
@@ -81,16 +92,17 @@ const CategoryProductCarouselComponent: React.FC<CategoryProductCarouselProps> =
   const visibleCount = isDesktop ? 3 : 2;
   const totalItems = products.length;
 
-  // Auto-slide every 4.5 seconds (cycles through already-loaded products, NO API requests)
+  // Auto-slide every 4.5 seconds only while visible and tab is active (cycles through already-loaded products, NO API requests)
   useEffect(() => {
-    if (!isIntersected || isPaused || totalItems <= visibleCount) return;
+    if (!isIntersected || !isCurrentlyVisible || isPaused || totalItems <= visibleCount) return;
 
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setStartIndex((prev) => (prev + 1) % totalItems);
     }, 4500);
 
     return () => clearInterval(interval);
-  }, [isIntersected, isPaused, totalItems, visibleCount]);
+  }, [isIntersected, isCurrentlyVisible, isPaused, totalItems, visibleCount]);
 
   if (!products || products.length === 0) {
     return null;

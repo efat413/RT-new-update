@@ -504,4 +504,78 @@ describe('Coupon usage limits (maxUses, usedCount, onePerCustomer)', () => {
     expect(data.success).toBe(false);
     expect(data.error).toContain('maximum usage limit');
   });
+
+  it('validates promo codes via POST /api/coupons/validate (discount, minSpend, maxUses, onePerCustomer)', async () => {
+    const db = createCouponTestMockD1();
+    await insertCoupon(db, {
+      code: 'SAVE15',
+      discountType: 'percentage',
+      discountValue: 15,
+      minSpend: 1000,
+      description: '15% off orders over 1000',
+      isActive: true,
+      maxUses: 2,
+      onePerCustomer: true,
+    });
+
+    // 1. Rejects when subtotal is below minSpend
+    const lowRes = await handleApiRequest(
+      new Request('http://localhost/api/coupons/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'save15', subtotal: 800, phone: '01711223344' }),
+      }),
+      { DB: db } as any
+    );
+    const lowData = (await lowRes.json()) as any;
+    expect(lowRes.status).toBe(400);
+    expect(lowData.success).toBe(false);
+    expect(lowData.error).toContain('1,000');
+
+    // 2. Approves valid subtotal and calculates discount server-side
+    const okRes = await handleApiRequest(
+      new Request('http://localhost/api/coupons/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'save15', subtotal: 2000, phone: '01711223344' }),
+      }),
+      { DB: db } as any
+    );
+    const okData = (await okRes.json()) as any;
+    expect(okRes.status).toBe(200);
+    expect(okData.success).toBe(true);
+    expect(okData.discountAmount).toBe(300);
+    expect(okData.coupon.code).toBe('SAVE15');
+
+    // 3. Rejects same normalized phone after customer has redeemed the coupon once
+    await insertOrder(db, makeOrderPayload('01711223344', 'SAVE15'));
+    const dupRes = await handleApiRequest(
+      new Request('http://localhost/api/coupons/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'SAVE15', subtotal: 2000, phone: '+8801711223344' }),
+      }),
+      { DB: db } as any
+    );
+    const dupData = (await dupRes.json()) as any;
+    expect(dupRes.status).toBe(400);
+    expect(dupData.success).toBe(false);
+    expect(dupData.error).toContain('already used');
+
+    // 4. Rejects any new customer once maxUses (2) is exhausted
+    await insertOrder(db, makeOrderPayload('01899887766', 'SAVE15'));
+    const capRes = await handleApiRequest(
+      new Request('http://localhost/api/coupons/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'SAVE15', subtotal: 2000, phone: '01900112233' }),
+      }),
+      { DB: db } as any
+    );
+    const capData = (await capRes.json()) as any;
+    expect(capRes.status).toBe(400);
+    expect(capData.success).toBe(false);
+    expect(capData.error).toContain('maximum usage limit');
+  });
 });
+

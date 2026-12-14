@@ -1031,7 +1031,7 @@ export function injectProductSEOIntoHtml(
   delete safeHydrationProduct.buyingPrice;
   delete safeHydrationProduct.buying_price;
   delete safeHydrationProduct.profit;
-  const hydrationScript = `<script id="initial-product-data">window.__INITIAL_PRODUCT__=${safeInlineJsonScriptValue(safeHydrationProduct)};</script>`;
+  const hydrationScript = `<script type="application/json" id="initial-product-data">${safeInlineJsonScriptValue(safeHydrationProduct)}</script>`;
 
   const preloadImgUrl = meta.ogImage ? getResponsiveImageUrl(meta.ogImage, 720, 85) : '';
   const preloadSrcSet = meta.ogImage ? getResponsiveSrcSet(meta.ogImage, [480, 720, 1080], 85) : undefined;
@@ -1167,7 +1167,7 @@ export function injectHomepageDataIntoHtml(
   }
   if (!html.includes('id="initial-homepage-data"')) {
     headAdditions.push(
-      `<script id="initial-homepage-data">window.__INITIAL_HOMEPAGE__=${safeInlineJsonScriptValue(homepageData)};</script>`
+      `<script type="application/json" id="initial-homepage-data">${safeInlineJsonScriptValue(homepageData)}</script>`
     );
   }
 
