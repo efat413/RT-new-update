@@ -131,15 +131,14 @@ describe('configure-d1 secret injection', () => {
     expect(fs.readFileSync(path.join(tempDir, 'wrangler.json'), 'utf8')).toBe(SAMPLE_JSON);
   });
 
-  it('skips safely under --if-env in Cloudflare Workers Builds when Build variables are not overridden', () => {
-    const result = injectD1Config({
-      rootDir: tempDir,
-      env: { WORKERS_CI: '1' },
-      ifEnv: true,
-    });
-    expect(result).toEqual({ skipped: true, changed: false });
-    expect(fs.readFileSync(path.join(tempDir, 'wrangler.toml'), 'utf8')).toBe(SAMPLE_TOML);
-    expect(fs.readFileSync(path.join(tempDir, 'wrangler.json'), 'utf8')).toBe(SAMPLE_JSON);
+  it('fails fast with clear instructions in Cloudflare Workers Builds when Build variables are missing', () => {
+    expect(() =>
+      injectD1Config({
+        rootDir: tempDir,
+        env: { WORKERS_CI: '1' },
+        ifEnv: true,
+      })
+    ).toThrow(/Settings -> Build -> Build variables and secrets/);
   });
 
   it('reads fallback credentials from local .dev.vars when env is unset', () => {
