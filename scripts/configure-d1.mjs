@@ -32,9 +32,21 @@ export function parseEnvFile(content) {
   return result;
 }
 
+function stripSurroundingQuotes(val) {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function resolveD1Credentials(rootDir, env = process.env) {
-  let databaseName = typeof env.D1_DATABASE_NAME === 'string' ? env.D1_DATABASE_NAME.trim() : '';
-  let databaseId = typeof env.D1_DATABASE_ID === 'string' ? env.D1_DATABASE_ID.trim() : '';
+  let databaseName = stripSurroundingQuotes(env.D1_DATABASE_NAME);
+  let databaseId = stripSurroundingQuotes(env.D1_DATABASE_ID);
 
   if (!databaseName || !databaseId) {
     for (const filename of ['.dev.vars', '.env', '.env.local']) {
@@ -166,8 +178,8 @@ export function injectD1Config({
   }
 
   if (ifEnv) {
-    const envName = typeof env.D1_DATABASE_NAME === 'string' ? env.D1_DATABASE_NAME.trim() : '';
-    const envId = typeof env.D1_DATABASE_ID === 'string' ? env.D1_DATABASE_ID.trim() : '';
+    const envName = stripSurroundingQuotes(env.D1_DATABASE_NAME);
+    const envId = stripSurroundingQuotes(env.D1_DATABASE_ID);
     const hasEnvPair =
       Boolean(envName) &&
       Boolean(envId) &&
@@ -258,6 +270,30 @@ function main() {
   const result = injectD1Config({ rootDir, ifEnv });
   if (!result.skipped) {
     console.log('Configured Wrangler D1 binding from environment secrets.');
+    return;
+  }
+
+  const isCloudflareCi = Boolean(process.env.WORKERS_CI || process.env.CF_PAGES);
+  if (ifEnv && isCloudflareCi) {
+    const jsonPath = path.join(rootDir, 'wrangler.json');
+    const tomlPath = path.join(rootDir, 'wrangler.toml');
+    const hasPlaceholderInJson =
+      fs.existsSync(jsonPath) &&
+      (fs.readFileSync(jsonPath, 'utf8').includes(PLACEHOLDER_D1_ID) ||
+        fs.readFileSync(jsonPath, 'utf8').includes(PLACEHOLDER_D1_NAME));
+    const hasPlaceholderInToml =
+      fs.existsSync(tomlPath) &&
+      (fs.readFileSync(tomlPath, 'utf8').includes(PLACEHOLDER_D1_ID) ||
+        fs.readFileSync(tomlPath, 'utf8').includes(PLACEHOLDER_D1_NAME));
+
+    if (hasPlaceholderInJson || hasPlaceholderInToml) {
+      const hasName = Boolean(stripSurroundingQuotes(process.env.D1_DATABASE_NAME));
+      const hasId = Boolean(stripSurroundingQuotes(process.env.D1_DATABASE_ID));
+      throw new Error(
+        `D1 build secrets not found in CI build environment (D1_DATABASE_NAME: ${hasName ? 'SET' : 'MISSING'}, D1_DATABASE_ID: ${hasId ? 'SET' : 'MISSING'}). ` +
+          'In Cloudflare Dashboard, add BOTH variables under "Workers & Pages > rongdhonutrade > Settings > Build > Variables and secrets" (NOT under Runtime Variables & Secrets).'
+      );
+    }
   }
 }
 
