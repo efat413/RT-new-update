@@ -138,7 +138,7 @@ describe('configure-d1 secret injection', () => {
         env: { WORKERS_CI: '1' },
         ifEnv: true,
       })
-    ).toThrow(/Settings -> Build -> Variables and secrets/);
+    ).toThrow(/Settings -> Build -> Build variables and secrets/);
   });
 
   it('reads fallback credentials from local .dev.vars when env is unset', () => {

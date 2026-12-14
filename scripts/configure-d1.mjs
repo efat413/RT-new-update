@@ -162,8 +162,13 @@ export function injectD1Config({
         env.WORKERS_CI || env.WORKERS_CI_BRANCH || env.WORKERS_CI_BUILD_UUID || env.CF_PAGES
       );
       if (isCloudflareCI) {
+        const detectedD1Keys = Object.keys(env).filter((k) => /d1|database/i.test(k));
+        const detectedNote =
+          detectedD1Keys.length > 0
+            ? ` Detected build env keys matching D1/DATABASE: ${detectedD1Keys.join(', ')}.`
+            : ' Detected 0 build env keys matching D1/DATABASE.';
         throw new Error(
-          `Missing build variable(s): ${missingVars.join(', ')}. Note: GitHub Secrets and Worker runtime "Variables and Secrets" are NOT passed to Cloudflare Workers Builds. Add ${missingVars.join(' and ')} under Cloudflare Dashboard -> Workers & Pages -> rongdhonutrade -> Settings -> Build -> Variables and secrets.`
+          `Missing build variable(s): ${missingVars.join(', ')}.${detectedNote} Cloudflare has TWO "Variables and secrets" sections: Worker Runtime "Settings -> Variables and Secrets" is NOT passed to builds. Add ${missingVars.join(' and ')} inside "Settings -> Build -> Build variables and secrets" (for Production builds).`
         );
       }
       return { skipped: true, changed: false };
