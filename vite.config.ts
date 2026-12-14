@@ -2032,7 +2032,7 @@ function localApiDevPlugin(): Plugin {
             success: true,
             isPreview: true,
             hasCustomPassword: hasCustomPreviewPassword,
-            defaultAdminEmail: devSuperAdminEmails[0] || 'cmt413uec@gmail.com',
+            defaultAdminEmail: devSuperAdminEmails[0] || 'dev-superadmin@local.test',
             adminEmails: devSuperAdminEmails,
           }));
         }
@@ -2049,7 +2049,7 @@ function localApiDevPlugin(): Plugin {
             }
 
             const requestedEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-            const targetEmail = requestedEmail || devSuperAdminEmails[0] || 'cmt413uec@gmail.com';
+            const targetEmail = requestedEmail || devSuperAdminEmails[0] || 'dev-superadmin@local.test';
             const newHashed = await hashPassword(rawPassword);
 
             applyPreviewAdminCredential(targetEmail, newHashed);

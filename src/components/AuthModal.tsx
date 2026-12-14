@@ -520,7 +520,7 @@ export const AuthModal: React.FC = () => {
                             required
                             value={previewEmail}
                             onChange={(e) => setPreviewEmail(e.target.value)}
-                            placeholder="cmt413uec@gmail.com"
+                            placeholder="admin@example.com"
                             className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
                           />
                         </div>

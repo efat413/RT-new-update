@@ -1,20 +1,20 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Rongdhonu Trade
 
-# Run and deploy your AI Studio app
-
-This contains everything you need to run your app locally.
-
-View your app in AI Studio: https://ai.studio/apps/4e92214e-7f77-42a7-b3ff-872ac8cd68c1
+E-commerce storefront and admin portal built with React, Vite, TypeScript, Tailwind CSS, and Cloudflare Workers + D1.
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
-
+**Prerequisites:** Node.js >= 18
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Run the development server:
    `npm run dev`
+3. Run tests and type checks:
+   `npm test`
+   `npm run lint`
+
+## Deployment
+
+See `CLOUDFLARE_DEPLOYMENT_GUIDE.md` for Cloudflare Workers + D1 setup using environment secrets (`D1_DATABASE_NAME`, `D1_DATABASE_ID`, and Worker runtime secrets).
+
