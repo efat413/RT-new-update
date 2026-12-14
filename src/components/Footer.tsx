@@ -374,23 +374,20 @@ export const Footer: React.FC = () => {
             >
               Return & Refund Policy
             </button>
-            <span>•</span>
-            <button
-              type="button"
-              onClick={() => {
-                if (isPrivilegedAdmin) {
-                  openAdminSettingsSection('footer');
-                } else {
-                  setAuthModalMode('login');
-                  setIsAuthModalOpen(true);
-                }
-              }}
-              className="hover:text-purple-400 text-slate-400 transition-colors cursor-pointer flex items-center gap-1 text-[11px]"
-              title="Admin settings for Footer & WhatsApp"
-            >
-              <Settings className="w-3 h-3 text-purple-400" />
-              <span>Footer Settings</span>
-            </button>
+            {isPrivilegedAdmin && (
+              <>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={() => openAdminSettingsSection('footer')}
+                  className="hover:text-purple-400 text-slate-400 transition-colors cursor-pointer flex items-center gap-1 text-[11px]"
+                  title="Admin settings for Footer & WhatsApp"
+                >
+                  <Settings className="w-3 h-3 text-purple-400" />
+                  <span>Footer Settings</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

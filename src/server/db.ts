@@ -17,6 +17,7 @@ import {
   FacebookQueueItem,
   FacebookCampaignStatus,
   FacebookMessageTemplate,
+  CustomerOrderStats,
 } from '../types';
 import {
   D1Database,
@@ -4236,6 +4237,88 @@ export async function getOrderSummaryStats(db: D1Database): Promise<OrderSummary
   };
 }
 
+function normalizeBdPhoneKey(rawPhone?: string | null): string {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.length > 11 ? digits.slice(-11) : digits;
+}
+
+export async function attachCustomerOrderStatsToOrders(
+  db: D1Database,
+  orders: Order[]
+): Promise<Order[]> {
+  if (!db || !Array.isArray(orders) || orders.length === 0) return orders;
+  try {
+    const rawCandidateSet = new Set<string>();
+    const normalizedKeys = new Set<string>();
+    for (const ord of orders) {
+      const raw = String(ord?.customer?.phone || '').trim();
+      if (!raw) continue;
+      rawCandidateSet.add(raw);
+      const norm = normalizeBdPhoneKey(raw);
+      if (norm) {
+        normalizedKeys.add(norm);
+        rawCandidateSet.add(norm);
+        if (norm.length === 11 && norm.startsWith('01')) {
+          rawCandidateSet.add(`+88${norm}`);
+          rawCandidateSet.add(`88${norm}`);
+        }
+      }
+    }
+    if (normalizedKeys.size === 0 || rawCandidateSet.size === 0) return orders;
+
+    const statsByPhone = new Map<string, CustomerOrderStats>();
+    const candidates = Array.from(rawCandidateSet);
+    const CHUNK_SIZE = 75;
+
+    for (let i = 0; i < candidates.length; i += CHUNK_SIZE) {
+      const chunk = candidates.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const sql = `SELECT customer_phone, shipping_status, courier_status FROM orders WHERE customer_phone IN (${placeholders})`;
+      const res = await db.prepare(sql).bind(...chunk).all<{
+        customer_phone?: string;
+        shipping_status?: string;
+        courier_status?: string | null;
+      }>();
+      const rows = Array.isArray(res?.results) ? res.results : [];
+      for (const row of rows) {
+        const key = normalizeBdPhoneKey(row.customer_phone);
+        if (!key) continue;
+        const curr = statsByPhone.get(key) || {
+          totalOrders: 0,
+          deliveredCount: 0,
+          cancelledCount: 0,
+          pendingCount: 0,
+          shippedCount: 0,
+        };
+        curr.totalOrders += 1;
+        const ship = String(row.shipping_status || '').toLowerCase();
+        const cour = String(row.courier_status || '').toLowerCase();
+        if (ship === 'cancelled' || cour.includes('cancel') || cour.includes('return')) {
+          curr.cancelledCount += 1;
+        } else if (ship === 'delivered' || cour.includes('deliver')) {
+          curr.deliveredCount += 1;
+        } else if (ship === 'shipped' || cour.includes('ship') || cour.includes('transit')) {
+          curr.shippedCount += 1;
+        } else {
+          curr.pendingCount += 1;
+        }
+        statsByPhone.set(key, curr);
+      }
+    }
+
+    if (statsByPhone.size === 0) return orders;
+
+    return orders.map((ord) => {
+      const key = normalizeBdPhoneKey(ord?.customer?.phone);
+      const stats = key ? statsByPhone.get(key) : undefined;
+      return stats ? { ...ord, customerOrderStats: stats } : ord;
+    });
+  } catch {
+    return orders;
+  }
+}
+
 export async function getPaginatedOrders(
   db: D1Database,
   filter?: OrderFilter
@@ -4256,7 +4339,8 @@ export async function getPaginatedOrders(
   const dataStmt = db.prepare(dataQuery);
   const boundData = dataStmt.bind(...bindings, limit, offset);
   const result = await boundData.all<OrderRow>();
-  const orders = (result.results || []).map(rowToOrder);
+  const baseOrders = (result.results || []).map(rowToOrder);
+  const orders = await attachCustomerOrderStatsToOrders(db, baseOrders);
 
   // 3. Aggregate summary stats across orders table
   const summary = await getOrderSummaryStats(db);

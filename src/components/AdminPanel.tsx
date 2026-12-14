@@ -82,7 +82,15 @@ import {
   Video,
   Play,
   Printer,
+  Bell,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import {
+  isOrderSoundAlertEnabled,
+  setOrderSoundAlertEnabled,
+  playNewOrderChime,
+} from '../utils/orderAlertSound';
 import { extractYouTubeVideoId } from '../utils/youtube';
 import { generateProductSlug } from '../utils/seo';
 import {
@@ -371,6 +379,7 @@ const AdminPanelContent: React.FC = () => {
     reviews,
     refreshReviews,
     refreshProductsByIds,
+    refreshOrders,
   } = useStore();
 
   const [selectedReviewProductFilter, setSelectedReviewProductFilter] = useState<string>('all');
@@ -544,10 +553,21 @@ const AdminPanelContent: React.FC = () => {
   >((adminActiveTab as any) || 'overview');
 
   const handleSelectTab = useCallback((tabId: string) => {
+    if (tabId === 'pixels') {
+      setActiveTab('settings');
+      setAdminActiveTab('settings');
+      setSettingsSectionFilter('pixels');
+      return;
+    }
+    if (tabId === 'debug' && currentUser?.role !== 'super_admin') {
+      setActiveTab('overview');
+      setAdminActiveTab('overview');
+      return;
+    }
     const targetTab = tabId === 'customers' || tabId === 'accounts' ? 'users' : tabId;
     setActiveTab(targetTab as any);
     setAdminActiveTab(targetTab);
-  }, [setAdminActiveTab]);
+  }, [currentUser?.role, setAdminActiveTab]);
 
   const handleManualLogout = useCallback(() => {
     setIsAdminProfileDropdownOpen(false);
@@ -670,6 +690,13 @@ const AdminPanelContent: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+  const [bulkDispatchCourier, setBulkDispatchCourier] = useState<string>('');
+  const [isBulkDispatching, setIsBulkDispatching] = useState(false);
+  const [bulkDispatchProgress, setBulkDispatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [orderSoundEnabled, setOrderSoundEnabled] = useState<boolean>(() => isOrderSoundAlertEnabled());
+  const [showTelegramToken, setShowTelegramToken] = useState(false);
+  const [isTestingTelegram, setIsTestingTelegram] = useState(false);
+  const [telegramTestResult, setTelegramTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
   const toggleOrderExpanded = useCallback((orderId: string) => {
     setExpandedOrderIds((prev) => ({
@@ -2718,6 +2745,71 @@ const AdminPanelContent: React.FC = () => {
 
   const handleOneClickSteadfastBooking = (order: Order) => handleOneClickCourierBooking(order, 'Steadfast');
 
+  const handleBulkCourierDispatch = async () => {
+    if (!hasPermission('canManageOrders')) {
+      setAccountFeedback('Access Denied: You lack the "canManageOrders" permission required to dispatch orders.');
+      setTimeout(() => setAccountFeedback(null), 4000);
+      return;
+    }
+    if (selectedOrderIds.length === 0 || isBulkDispatching) return;
+
+    const selectedSet = new Set(selectedOrderIds);
+    const chosenOrders = orders.filter((o) => selectedSet.has(o.id));
+    const eligibleOrders = chosenOrders.filter(
+      (o) => !o.courierBooking && o.shippingStatus !== 'Cancelled' && o.shippingStatus !== 'Delivered'
+    );
+    const skippedCount = chosenOrders.length - eligibleOrders.length;
+
+    if (eligibleOrders.length === 0) {
+      showNotification(
+        'warning',
+        'No Eligible Orders Selected',
+        'All selected orders are already dispatched, delivered, or cancelled.',
+        4500
+      );
+      return;
+    }
+
+    const defaultCourier =
+      bulkDispatchCourier ||
+      courierConfigs.find((c) => c.isActive)?.code ||
+      courierConfigs[0]?.code ||
+      'Steadfast';
+
+    setIsBulkDispatching(true);
+    setBulkDispatchProgress({ done: 0, total: eligibleOrders.length });
+
+    let bookedCount = 0;
+    let failedCount = 0;
+    try {
+      for (let i = 0; i < eligibleOrders.length; i++) {
+        const ord = eligibleOrders[i];
+        try {
+          const res = await bookWithCourier(ord, defaultCourier);
+          if (res.success) bookedCount++;
+          else failedCount++;
+        } catch {
+          failedCount++;
+        }
+        setBulkDispatchProgress({ done: i + 1, total: eligibleOrders.length });
+      }
+      await refreshOrders({ silent: true });
+      setSelectedOrderIds([]);
+      const summaryParts = [`Booked ${bookedCount}`];
+      if (skippedCount > 0) summaryParts.push(`Skipped ${skippedCount}`);
+      if (failedCount > 0) summaryParts.push(`Failed ${failedCount}`);
+      showNotification(
+        failedCount > 0 && bookedCount === 0 ? 'error' : 'success',
+        'Bulk Courier Dispatch Complete',
+        summaryParts.join(' · '),
+        6000
+      );
+    } finally {
+      setIsBulkDispatching(false);
+      setBulkDispatchProgress(null);
+    }
+  };
+
   // --- COURIER PARCEL STATUS SYNC HANDLERS ---
   const handleSyncSingleCourier = async (orderId: string) => {
     setSyncingOrderId(orderId);
@@ -3027,31 +3119,33 @@ const AdminPanelContent: React.FC = () => {
               )}
             </div>
 
-            {/* Quick App Debug & Warnings Launcher */}
-            <button
-              id="admin-header-debug-btn"
-              type="button"
-              onClick={() => {
-                handleSelectTab('debug');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border shadow-2xs ${
-                activeTab === 'debug'
-                  ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/20 ring-2 ring-amber-400/40'
-                  : totalWarningsCount > 0
-                  ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-              }`}
-              title="Open App Debug Panel to view warnings and system health diagnostics"
-            >
-              <Bug className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Debug Panel</span>
-              {totalWarningsCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black">
-                  {totalWarningsCount}
-                </span>
-              )}
-            </button>
+            {/* Quick App Debug & Warnings Launcher (Super Admin Only) */}
+            {isSuperAdmin && (
+              <button
+                id="admin-header-debug-btn"
+                type="button"
+                onClick={() => {
+                  handleSelectTab('debug');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border shadow-2xs ${
+                  activeTab === 'debug'
+                    ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/20 ring-2 ring-amber-400/40'
+                    : totalWarningsCount > 0
+                    ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                }`}
+                title="Open App Debug Panel to view warnings and system health diagnostics"
+              >
+                <Bug className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Debug Panel</span>
+                {totalWarningsCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black">
+                    {totalWarningsCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             <button
               onClick={() => setCurrentView('store')}
@@ -3782,6 +3876,32 @@ const AdminPanelContent: React.FC = () => {
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  id="toggle-order-sound-alert-btn"
+                  onClick={() => {
+                    const next = !orderSoundEnabled;
+                    setOrderSoundEnabled(next);
+                    setOrderSoundAlertEnabled(next);
+                    if (next) {
+                      playNewOrderChime();
+                      showNotification('info', 'Order Sound Alert Enabled', 'You will hear a chime whenever a new order arrives.', 3000);
+                    }
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all active:scale-95 cursor-pointer border whitespace-nowrap shrink-0 ${
+                    orderSoundEnabled
+                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
+                  }`}
+                  title={orderSoundEnabled ? 'Sound alert active for new orders (click to mute)' : 'Sound alert muted (click to enable)'}
+                >
+                  {orderSoundEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5 text-amber-600" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 text-slate-500" />
+                  )}
+                  <span>{orderSoundEnabled ? 'Sound On' : 'Muted'}</span>
+                </button>
                 {(isSuperAdmin || canViewBuyingPrice || canViewProfit) && (
                   <button
                     type="button"
@@ -4038,10 +4158,62 @@ const AdminPanelContent: React.FC = () => {
                     {displayedOrders.length === 1 ? 'order' : 'orders'} on this page
                   </span>
                   {selectedOrderIds.length > 0 && (
-                    <div className="flex items-center gap-2 pl-3 border-l border-slate-200">
+                    <div className="flex items-center gap-2 pl-3 border-l border-slate-200 flex-wrap">
                       <span className="font-bold text-emerald-700 tabular-nums">
                         {selectedOrderIds.length} selected
                       </span>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          id="bulk-courier-select"
+                          aria-label="Select courier for bulk dispatch"
+                          value={
+                            bulkDispatchCourier ||
+                            courierConfigs.find((c) => c.isActive)?.code ||
+                            courierConfigs[0]?.code ||
+                            'Steadfast'
+                          }
+                          onChange={(e) => setBulkDispatchCourier(e.target.value)}
+                          disabled={isBulkDispatching}
+                          className="py-1 px-2 rounded-md border border-slate-300 bg-white text-slate-700 text-[11px] font-semibold cursor-pointer"
+                        >
+                          {(courierConfigs.length > 0
+                            ? courierConfigs
+                            : [
+                                { id: 'steadfast', code: 'Steadfast', name: 'Steadfast Courier' },
+                                { id: 'pathao', code: 'Pathao', name: 'Pathao Courier' },
+                                { id: 'redx', code: 'RedX', name: 'RedX Logistics' },
+                              ]
+                          ).map((c) => (
+                            <option key={c.id || c.code} value={c.code}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          id="bulk-courier-dispatch-btn"
+                          disabled={isBulkDispatching || !hasPermission('canManageOrders')}
+                          onClick={handleBulkCourierDispatch}
+                          className="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-black disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {isBulkDispatching ? (
+                            <>
+                              <RefreshCw className="w-3 h-3 animate-spin" />
+                              <span>
+                                Dispatching{' '}
+                                {bulkDispatchProgress
+                                  ? `${bulkDispatchProgress.done}/${bulkDispatchProgress.total}`
+                                  : '...'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Truck className="w-3 h-3 text-emerald-400" />
+                              <span>Bulk Dispatch</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
@@ -4055,6 +4227,7 @@ const AdminPanelContent: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setSelectedOrderIds([])}
+                        disabled={isBulkDispatching}
                         className="text-[11px] text-slate-500 hover:text-slate-800 font-medium underline cursor-pointer whitespace-nowrap shrink-0"
                       >
                         Clear
@@ -4257,9 +4430,9 @@ const AdminPanelContent: React.FC = () => {
                                 </span>
                               </td>
 
-                              {/* Customer Name & Phone */}
+                              {/* Customer Name, Phone & Repeat/Risk Signal */}
                               <td
-                                className="py-2.5 px-3 align-middle cursor-pointer max-w-[200px]"
+                                className="py-2.5 px-3 align-middle cursor-pointer max-w-[220px]"
                                 onClick={() => toggleOrderExpanded(ord.id)}
                               >
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -4271,6 +4444,35 @@ const AdminPanelContent: React.FC = () => {
                                       (Blocked)
                                     </span>
                                   )}
+                                  {ord.customerOrderStats && (() => {
+                                    const st = ord.customerOrderStats!;
+                                    const isHighRisk =
+                                      st.cancelledCount >= 2 ||
+                                      (st.cancelledCount >= 1 && st.cancelledCount >= st.deliveredCount && st.totalOrders >= 2);
+                                    const isRepeat =
+                                      !isHighRisk && (st.deliveredCount >= 1 || (st.totalOrders >= 2 && st.cancelledCount === 0));
+                                    if (isHighRisk) {
+                                      return (
+                                        <span
+                                          className="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold shrink-0 tabular-nums"
+                                          title={`Fake-Order Risk: ${st.cancelledCount} cancelled out of ${st.totalOrders} order(s)`}
+                                        >
+                                          Risk {st.cancelledCount}✗
+                                        </span>
+                                      );
+                                    }
+                                    if (isRepeat) {
+                                      return (
+                                        <span
+                                          className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0 tabular-nums"
+                                          title={`Repeat Customer: ${st.totalOrders} total orders (${st.deliveredCount} delivered)`}
+                                        >
+                                          Repeat {st.deliveredCount > 0 ? `${st.deliveredCount}✓` : `${st.totalOrders}×`}
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
                                 </div>
                                 <div className="flex items-center gap-1.5 text-[11px] min-w-0 mt-0.5">
                                   <a
@@ -4591,6 +4793,17 @@ const AdminPanelContent: React.FC = () => {
                                           <p className="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200/70">
                                             <span className="font-semibold text-slate-700">Note:</span> {ord.customer.notes}
                                           </p>
+                                        )}
+
+                                        {ord.customerOrderStats && (
+                                          <div className="flex items-center gap-2 flex-wrap text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200/70 tabular-nums">
+                                            <span className="font-semibold text-slate-700">Customer History:</span>
+                                            <span className="text-slate-600">{ord.customerOrderStats.totalOrders} total</span>
+                                            <span className="text-emerald-700 font-semibold">{ord.customerOrderStats.deliveredCount} delivered</span>
+                                            {ord.customerOrderStats.cancelledCount > 0 && (
+                                              <span className="text-rose-700 font-semibold">{ord.customerOrderStats.cancelledCount} cancelled</span>
+                                            )}
+                                          </div>
                                         )}
 
                                         {ord.ipAddress && (
@@ -7224,6 +7437,137 @@ const AdminPanelContent: React.FC = () => {
               </div>
               )}
 
+              {/* Instant Telegram Order Notification Settings */}
+              {(settingsSectionFilter === 'all' || settingsSectionFilter === 'general') && (
+                <div className="pt-4 border-t border-slate-200">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center">
+                        <Bell className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-display font-bold text-sm text-slate-900">
+                          Instant Telegram Order Alerts
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Receive an instant Telegram message whenever a customer submits a new order.
+                        </p>
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
+                      <input
+                        type="checkbox"
+                        id="telegram-alerts-enabled-checkbox"
+                        checked={Boolean(settingsForm.telegramAlertsEnabled)}
+                        onChange={(e) => updateSetting('telegramAlertsEnabled', e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer"
+                      />
+                      <span>{settingsForm.telegramAlertsEnabled ? 'Enabled' : 'Disabled'}</span>
+                    </label>
+                  </div>
+
+                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                          Telegram Bot Token
+                        </label>
+                        <input
+                          type={showTelegramToken ? 'text' : 'password'}
+                          id="telegram-bot-token-input"
+                          value={settingsForm.telegramBotToken || ''}
+                          onChange={(e) => updateSetting('telegramBotToken', e.target.value)}
+                          placeholder="123456789:ABCdef... (or set TELEGRAM_BOT_TOKEN secret)"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-medium text-slate-800 focus:ring-2 focus:ring-sky-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                          Telegram Chat / Group ID
+                        </label>
+                        <input
+                          type="text"
+                          id="telegram-chat-id-input"
+                          value={settingsForm.telegramChatId || ''}
+                          onChange={(e) => updateSetting('telegramChatId', e.target.value)}
+                          placeholder="e.g. 987654321 or -1001234567890"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-medium text-slate-800 focus:ring-2 focus:ring-sky-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/80 text-xs">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setShowTelegramToken(!showTelegramToken)}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1 cursor-pointer"
+                        >
+                          {showTelegramToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          <span>{showTelegramToken ? 'Hide Token' : 'Show Token'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          id="test-telegram-alert-btn"
+                          disabled={isTestingTelegram}
+                          onClick={async () => {
+                            setIsTestingTelegram(true);
+                            setTelegramTestResult(null);
+                            const res = await orderApi.testTelegramAlert({
+                              telegramBotToken: settingsForm.telegramBotToken?.trim(),
+                              telegramChatId: settingsForm.telegramChatId?.trim(),
+                            });
+                            setIsTestingTelegram(false);
+                            setTelegramTestResult({
+                              success: res.success,
+                              message: res.success
+                                ? res.message || 'Test order alert sent to Telegram!'
+                                : res.error || 'Could not send Telegram test alert.',
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                        >
+                          {isTestingTelegram ? (
+                            <>
+                              <RefreshCw className="w-3 h-3 animate-spin" />
+                              <span>Sending...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Send className="w-3.5 h-3.5" />
+                              <span>Send Test Alert</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <span className="text-[10px] text-slate-500">
+                        Get token from @BotFather &amp; Chat ID from @userinfobot. Token is masked once saved.
+                      </span>
+                    </div>
+
+                    {telegramTestResult && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                          telegramTestResult.success
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
+                        }`}
+                      >
+                        {telegramTestResult.success ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                        )}
+                        <span>{telegramTestResult.message}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-200">
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   <button
@@ -8088,14 +8432,18 @@ const AdminPanelContent: React.FC = () => {
         )}
 
         {/* ============================================================ */}
-        {/* TAB 11: APP DEBUG & SYSTEM HEALTH DIAGNOSTICS                */}
+        {/* TAB 11: APP DEBUG & SYSTEM HEALTH DIAGNOSTICS (SUPER ADMIN)  */}
         {/* ============================================================ */}
         {activeTab === 'debug' && (
-          <ErrorBoundary compact fallbackTitle="Debug Unavailable" fallbackMessage="Could not load system debug tab.">
-            <React.Suspense fallback={<AdminTabFallback />}>
-              <AdminDebugTab onNavigateTab={(tab) => setActiveTab(tab as any)} />
-            </React.Suspense>
-          </ErrorBoundary>
+          !isSuperAdmin ? (
+            renderPermissionRestrictedNotice('canManageSettings' as any, 'App Debug & System Health (Super Admin Only)')
+          ) : (
+            <ErrorBoundary compact fallbackTitle="Debug Unavailable" fallbackMessage="Could not load system debug tab.">
+              <React.Suspense fallback={<AdminTabFallback />}>
+                <AdminDebugTab onNavigateTab={(tab) => handleSelectTab(tab)} />
+              </React.Suspense>
+            </ErrorBoundary>
+          )
         )}
 
         {/* ============================================================ */}

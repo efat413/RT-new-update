@@ -245,7 +245,16 @@ export interface Order {
   customerDue?: number;
   dueAmount?: number;
   ipAddress?: string;
+  customerOrderStats?: CustomerOrderStats;
   createdAt: string;
+}
+
+export interface CustomerOrderStats {
+  totalOrders: number;
+  deliveredCount: number;
+  cancelledCount: number;
+  pendingCount: number;
+  shippedCount: number;
 }
 
 export interface BlockedIp {
@@ -368,6 +377,11 @@ export interface StoreSettings {
   // Courier Webhooks & Configs
   courierWebhooks?: CourierWebhookConfig[];
   courierConfigs?: CourierApiConfig[];
+  // Instant Telegram Order Alerts
+  telegramAlertsEnabled?: boolean;
+  telegramChatId?: string;
+  telegramBotToken?: string;
+  hasTelegramBotToken?: boolean;
 }
 
 export interface TrackingUserData {

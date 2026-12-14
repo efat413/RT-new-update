@@ -422,6 +422,36 @@ export const orderApi = {
     }
   },
 
+  async testTelegramAlert(payload?: {
+    telegramBotToken?: string;
+    telegramChatId?: string;
+  }): Promise<{ success: boolean; message?: string; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE}/admin/telegram/test`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getHeaders(),
+        body: JSON.stringify(payload || {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        return {
+          success: true,
+          message: data.message || 'Test order alert sent to Telegram!',
+        };
+      }
+      return {
+        success: false,
+        error: data.error || 'Failed to send Telegram test alert.',
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Network error while testing Telegram alert.',
+      };
+    }
+  },
+
   /**
    * Dispatches parcel via secure server-side proxy with minimal DTO.
    * Strips entire order trees, catalog dumps, image/base64 data, and raw credentials.

@@ -38,6 +38,7 @@ import {
 import { callSteadfastApi, normalizeSteadfastStatus } from './src/server/courier';
 import { bufferToHex, verifyPassword, hashPassword, needsPasswordRehash } from './src/server/auth';
 import { verifyCourierWebhookAuth, computeHmacSha256Hex, computeWebhookFingerprint } from './src/server/webhookAuth';
+import { sendTelegramOrderNotification } from './src/server/telegram';
 import {
   validateWebhookDestination,
   safeFetchWebhook,
@@ -1298,6 +1299,10 @@ function localApiDevPlugin(): Plugin {
         steadfastApiKey,
         steadfastSecretKey,
         courierWebhooks,
+        telegramBotToken,
+        hasTelegramBotToken,
+        telegramChatId,
+        telegramAlertsEnabled,
         ...safeSettings
       } = settings;
       return {
@@ -1317,10 +1322,20 @@ function localApiDevPlugin(): Plugin {
       if (Array.isArray(settings.courierWebhooks)) {
         safeAdminSettings.courierWebhooks = maskDevCourierWebhooks(settings.courierWebhooks);
       }
+      const hasTelegramToken = Boolean(
+        process.env.TELEGRAM_BOT_TOKEN ||
+        (typeof settings.telegramBotToken === 'string' && settings.telegramBotToken.trim().length > 0)
+      );
+      safeAdminSettings.telegramBotToken = hasTelegramToken ? '••••••••' : '';
+      safeAdminSettings.hasTelegramBotToken = hasTelegramToken;
     } else {
       delete safeAdminSettings.steadfastApiKey;
       delete safeAdminSettings.steadfastSecretKey;
       delete safeAdminSettings.courierWebhooks;
+      delete safeAdminSettings.telegramBotToken;
+      delete safeAdminSettings.hasTelegramBotToken;
+      delete safeAdminSettings.telegramChatId;
+      delete safeAdminSettings.telegramAlertsEnabled;
     }
     return safeAdminSettings;
   };
@@ -1947,6 +1962,67 @@ function localApiDevPlugin(): Plugin {
             ordersCount: devOrders.length,
             timestamp: new Date().toISOString(),
           }));
+        }
+
+        if (url.pathname === '/api/admin/telegram/test' && method === 'POST') {
+          const authResult = requireDevAuth(req);
+          if (authResult.error) return sendDevError(res, authResult.error);
+          const permErr = requireDevPermission(authResult, 'settings.manage');
+          if (permErr) return sendDevError(res, permErr);
+
+          return readBody(async (body) => {
+            const overrideToken =
+              typeof body?.telegramBotToken === 'string' &&
+              body.telegramBotToken.trim() &&
+              body.telegramBotToken.trim() !== '••••••••'
+                ? body.telegramBotToken.trim()
+                : devSettings?.telegramBotToken;
+            const overrideChatId =
+              typeof body?.telegramChatId === 'string' && body.telegramChatId.trim()
+                ? body.telegramChatId.trim()
+                : devSettings?.telegramChatId;
+
+            const dummyOrder = {
+              id: 'test-telegram-alert',
+              orderNumber: 'RT-TEST-1001',
+              customer: {
+                fullName: 'Test Order Notification',
+                phone: '01700000000',
+                fullAddress: 'Uttara Sector 7',
+                district: 'Dhaka',
+                deliveryZone: 'inside_dhaka',
+              },
+              items: [{ product: { id: 'test', title: 'Sample Store Product', price: 950 }, quantity: 1 }],
+              subtotal: 950,
+              deliveryFee: 80,
+              totalAmount: 1030,
+              paymentMethod: 'COD',
+              paymentStatus: 'Pending',
+              shippingStatus: 'Pending',
+              createdAt: new Date().toISOString(),
+            } as any;
+
+            const tgRes = await sendTelegramOrderNotification(
+              dummyOrder,
+              process.env,
+              {
+                ...(devSettings || {}),
+                telegramAlertsEnabled: true,
+                telegramBotToken: overrideToken,
+                telegramChatId: overrideChatId,
+              },
+              (req.headers.origin as string) || undefined
+            );
+
+            res.statusCode = tgRes.sent ? 200 : 400;
+            return res.end(
+              JSON.stringify(
+                tgRes.sent
+                  ? { success: true, message: 'Test order alert sent to Telegram!' }
+                  : { success: false, error: tgRes.reason || 'Could not send Telegram test alert. Check Bot Token & Chat ID.' }
+              )
+            );
+          });
         }
 
         // PREVIEW-ONLY ADMIN PASSWORD SETUP (Never compiled into Cloudflare production bundle)
@@ -3710,6 +3786,15 @@ function localApiDevPlugin(): Plugin {
                 // Courier credentials must NEVER be persisted into store settings
                 delete updates.steadfastApiKey;
                 delete updates.steadfastSecretKey;
+                delete updates.hasTelegramBotToken;
+                if (updates.telegramBotToken === '••••••••' || (typeof updates.telegramBotToken === 'string' && updates.telegramBotToken.startsWith('****'))) {
+                  delete updates.telegramBotToken;
+                } else if (typeof updates.telegramBotToken === 'string') {
+                  updates.telegramBotToken = updates.telegramBotToken.trim();
+                }
+                if (typeof updates.telegramChatId === 'string') {
+                  updates.telegramChatId = updates.telegramChatId.trim();
+                }
                 if (Array.isArray(updates.courierWebhooks)) {
                   const existingMap = new Map<string, string>();
                   for (const w of devCourierWebhooks) {
@@ -4792,9 +4877,32 @@ function localApiDevPlugin(): Plugin {
           const total = filtered.length;
           const totalPages = Math.max(1, Math.ceil(total / limit));
           const offset = (page - 1) * limit;
+          const normDevPhone = (p?: string) => {
+            const d = String(p || '').replace(/\D/g, '');
+            return d.length > 11 ? d.slice(-11) : d;
+          };
+          const devPhoneStats = new Map<string, { totalOrders: number; deliveredCount: number; cancelledCount: number; pendingCount: number; shippedCount: number }>();
+          for (const ord of devOrders) {
+            const pk = normDevPhone(ord.customer?.phone);
+            if (!pk) continue;
+            const cur = devPhoneStats.get(pk) || { totalOrders: 0, deliveredCount: 0, cancelledCount: 0, pendingCount: 0, shippedCount: 0 };
+            cur.totalOrders += 1;
+            const st = matchStatusType(ord);
+            if (st.isCancelled) cur.cancelledCount += 1;
+            else if (st.isDelivered) cur.deliveredCount += 1;
+            else if (st.isShipped) cur.shippedCount += 1;
+            else cur.pendingCount += 1;
+            devPhoneStats.set(pk, cur);
+          }
+
           const pagedOrders = filtered
             .slice(offset, offset + limit)
-            .map((o) => sanitizeDevOrder(o, { isSuperAdmin: isSuper, canViewBuyingPrice, canViewProfit }));
+            .map((o) => {
+              const sanitized = sanitizeDevOrder(o, { isSuperAdmin: isSuper, canViewBuyingPrice, canViewProfit });
+              const pk = normDevPhone(o.customer?.phone);
+              const stats = pk ? devPhoneStats.get(pk) : undefined;
+              return stats ? { ...sanitized, customerOrderStats: stats } : sanitized;
+            });
 
           res.statusCode = 200;
           return res.end(JSON.stringify({
@@ -5208,6 +5316,13 @@ function localApiDevPlugin(): Plugin {
                   timestamp: Date.now(),
                 });
               }
+
+              void sendTelegramOrderNotification(
+                order as any,
+                process.env,
+                devSettings,
+                (req.headers.origin as string) || undefined
+              );
 
               res.statusCode = 201;
               return res.end(JSON.stringify({ success: true, order: sanitizeDevOrder(order, false), message: 'Order saved in dev memory store' }));

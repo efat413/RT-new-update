@@ -128,7 +128,7 @@ export interface AdminContextType {
 
   // Pagination & Filters
   isOrdersLoading: boolean;
-  refreshOrders: (overrideParams?: OrderQueryParams) => Promise<void>;
+  refreshOrders: (overrideParams?: OrderQueryParams & { silent?: boolean }) => Promise<void>;
   orderPage: number;
   setOrderPage: React.Dispatch<React.SetStateAction<number>>;
   orderPageSize: number;

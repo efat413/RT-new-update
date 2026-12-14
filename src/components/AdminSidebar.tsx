@@ -8,7 +8,6 @@ import {
   Truck,
   Settings,
   Users,
-  Activity,
   TicketPercent,
   ChevronRight,
   Plus,
@@ -177,14 +176,6 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       permission: 'canManageSettings',
     },
     {
-      id: 'pixels',
-      label: 'Marketing Pixels',
-      icon: Activity,
-      badge: 'Live',
-      color: 'teal',
-      permission: 'canManageSettings',
-    },
-    {
       id: 'vouchers',
       label: 'Vouchers & Promos',
       icon: TicketPercent,
@@ -192,14 +183,18 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       color: 'violet',
       permission: 'canManageSettings',
     },
-    {
-      id: 'debug',
-      label: 'App Debug & System Health',
-      icon: Bug,
-      badge: 'Diagnostics',
-      color: 'amber',
-      permission: null,
-    },
+    ...(isSuperAdmin
+      ? [
+          {
+            id: 'debug',
+            label: 'App Debug & System Health',
+            icon: Bug,
+            badge: 'Super Admin',
+            color: 'amber',
+            permission: null,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -217,8 +212,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
           Menu Options
         </span>
-        <span className="text-[10px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full font-mono">
-          12 Modules
+        <span className="text-[10px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full font-mono tabular-nums">
+          {menuItems.length} Modules
         </span>
       </div>
 

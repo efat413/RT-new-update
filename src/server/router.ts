@@ -1,4 +1,5 @@
 import { Env, UserRow, D1Database, OrderRow } from './types';
+import { sendTelegramOrderNotification } from './telegram';
 import {
   checkTablesExist,
   // Products
@@ -1513,10 +1514,20 @@ export function maskSettings(
     if (Array.isArray(settings.courierWebhooks)) {
       safeAdminSettings.courierWebhooks = maskCourierWebhooks(settings.courierWebhooks);
     }
+    const hasTelegramToken = Boolean(
+      getEnvVar(env, 'TELEGRAM_BOT_TOKEN') ||
+      (typeof settings.telegramBotToken === 'string' && settings.telegramBotToken.trim().length > 0)
+    );
+    safeAdminSettings.telegramBotToken = hasTelegramToken ? '••••••••' : '';
+    safeAdminSettings.hasTelegramBotToken = hasTelegramToken;
   } else {
     delete (safeAdminSettings as any).steadfastApiKey;
     delete (safeAdminSettings as any).steadfastSecretKey;
     delete (safeAdminSettings as any).courierWebhooks;
+    delete (safeAdminSettings as any).telegramBotToken;
+    delete (safeAdminSettings as any).hasTelegramBotToken;
+    delete (safeAdminSettings as any).telegramChatId;
+    delete (safeAdminSettings as any).telegramAlertsEnabled;
   }
   return safeAdminSettings;
 }
@@ -2173,6 +2184,66 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
           500
         );
       }
+    }
+
+    if (path === '/api/admin/telegram/test' && method === 'POST') {
+      const { auth, errorResponse } = await requireAuth(request, env);
+      if (errorResponse) return errorResponse;
+      const permErr = requirePermission(auth!, 'settings.manage');
+      if (permErr) return permErr;
+
+      const { data: body } = await safeParseJson(request);
+      const currentSettings = await getStoreSettings(env.DB).catch(() => null);
+      const overrideToken =
+        typeof body?.telegramBotToken === 'string' &&
+        body.telegramBotToken.trim() &&
+        body.telegramBotToken.trim() !== '••••••••'
+          ? body.telegramBotToken.trim()
+          : currentSettings?.telegramBotToken;
+      const overrideChatId =
+        typeof body?.telegramChatId === 'string' && body.telegramChatId.trim()
+          ? body.telegramChatId.trim()
+          : currentSettings?.telegramChatId;
+
+      const dummyOrder = {
+        id: 'test-telegram-alert',
+        orderNumber: 'RT-TEST-1001',
+        customer: {
+          fullName: 'Test Order Notification',
+          phone: '01700000000',
+          fullAddress: 'Uttara Sector 7',
+          district: 'Dhaka',
+          deliveryZone: 'inside_dhaka',
+        },
+        items: [{ product: { id: 'test', title: 'Sample Store Product', price: 950 }, quantity: 1 }],
+        subtotal: 950,
+        deliveryFee: 80,
+        totalAmount: 1030,
+        paymentMethod: 'COD',
+        paymentStatus: 'Pending',
+        shippingStatus: 'Pending',
+        createdAt: new Date().toISOString(),
+      } as any;
+
+      const res = await sendTelegramOrderNotification(
+        dummyOrder,
+        env,
+        {
+          ...(currentSettings || {}),
+          telegramAlertsEnabled: true,
+          telegramBotToken: overrideToken,
+          telegramChatId: overrideChatId,
+        },
+        url.origin
+      );
+
+      if (!res.sent) {
+        return jsonResponse(
+          { success: false, error: res.reason || 'Could not send Telegram test alert. Check Bot Token & Chat ID.' },
+          400
+        );
+      }
+      return jsonResponse({ success: true, message: 'Test order alert sent to Telegram!' });
     }
 
     // Check if D1 database binding exists for data routes
@@ -4138,6 +4209,15 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         // Courier credentials must NEVER be persisted into D1 store settings
         delete updates.steadfastApiKey;
         delete updates.steadfastSecretKey;
+        delete updates.hasTelegramBotToken;
+        if (updates.telegramBotToken === '••••••••' || (typeof updates.telegramBotToken === 'string' && updates.telegramBotToken.startsWith('****'))) {
+          delete updates.telegramBotToken;
+        } else if (typeof updates.telegramBotToken === 'string') {
+          updates.telegramBotToken = updates.telegramBotToken.trim();
+        }
+        if (typeof updates.telegramChatId === 'string') {
+          updates.telegramChatId = updates.telegramChatId.trim();
+        }
 
         // Save to Cloudflare D1
         const canonical = await updateStoreSettingsInD1(env.DB, updates);
@@ -6704,6 +6784,17 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         }
       }
       orderRecentSubmissionMap.set(doubleClickFingerprint, { order: saved, timestamp: Date.now() });
+
+      // Non-blocking instant Telegram order notification
+      const sendTgPromise = (async () => {
+        try {
+          const currentSettings = await getStoreSettings(env.DB).catch(() => null);
+          await sendTelegramOrderNotification(saved, env, currentSettings, url.origin);
+        } catch {}
+      })();
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(sendTgPromise);
+      }
 
       return jsonResponse(
         {

@@ -76,6 +76,9 @@ export function sanitizeSettingsForBrowserStorage(settings: any): any {
   delete copy.steadfastSecretKey;
   delete copy.webhookSecret;
   delete copy.secret;
+  delete copy.telegramBotToken;
+  delete copy.hasTelegramBotToken;
+  delete copy.telegramChatId;
 
   const isOutdated = (addr?: any): boolean => {
     if (typeof addr !== 'string') return false;

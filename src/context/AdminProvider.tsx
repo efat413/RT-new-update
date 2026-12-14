@@ -49,6 +49,7 @@ import {
   storeHomepageApi,
 } from '../services/storeApi';
 import { normalizeAndValidatePhone } from '../utils/phone';
+import { isOrderSoundAlertEnabled, playNewOrderChime } from '../utils/orderAlertSound';
 
 export const SUPER_ADMIN_PERMISSIONS: AdminPermissions = {
   canManageOrders: true,
@@ -234,8 +235,11 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     sortBy: orderQueryFilters.sortBy,
   };
   const lastMutationTimestampRef = useRef<number>(0);
+  const hasInitializedOrderAlertRef = useRef<boolean>(false);
+  const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  const lastOrderTotalRef = useRef<number>(0);
 
-  const refreshOrders = useCallback(async (overrideParams?: OrderQueryParams) => {
+  const refreshOrders = useCallback(async (overrideParams?: OrderQueryParams & { silent?: boolean }) => {
     if (!isAdminLoggedIn || isAuthInitializing || !currentUser) return;
     const canFetchOrders =
       currentUser.role === 'super_admin' ||
@@ -244,12 +248,15 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       hasPermission('canManageOrders');
     if (!canFetchOrders) return;
 
+    const { silent, ...paramOverrides } = overrideParams || {};
     const fetchStart = Date.now();
     try {
-      setIsOrdersLoading(true);
+      if (!silent) {
+        setIsOrdersLoading(true);
+      }
       const effectiveParams: OrderQueryParams = {
         ...orderQueryParamsRef.current,
-        ...(overrideParams || {}),
+        ...paramOverrides,
       };
       const res = await orderApi.getOrders(effectiveParams);
       if (res.success && Array.isArray(res.orders)) {
@@ -260,16 +267,65 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (res.summary) {
             setOrderSummary(res.summary);
           }
+
+          // Track genuinely new incoming orders on default page 1 listing
+          const isDefaultPageView =
+            (effectiveParams.page || 1) === 1 &&
+            (!effectiveParams.search || !effectiveParams.search.trim()) &&
+            (!effectiveParams.sortBy || effectiveParams.sortBy === 'newest');
+
+          if (isDefaultPageView) {
+            if (!hasInitializedOrderAlertRef.current) {
+              seenOrderIdsRef.current = new Set(res.orders.map((o) => o.id));
+              lastOrderTotalRef.current = res.total;
+              hasInitializedOrderAlertRef.current = true;
+            } else {
+              const newOrders = res.orders.filter((o) => !seenOrderIdsRef.current.has(o.id));
+              const totalIncreased = res.total > lastOrderTotalRef.current;
+              for (const o of res.orders) {
+                seenOrderIdsRef.current.add(o.id);
+              }
+              lastOrderTotalRef.current = res.total;
+
+              if (newOrders.length > 0 && totalIncreased) {
+                const newest = newOrders[0];
+                const extraCount = newOrders.length > 1 ? ` (+${newOrders.length - 1} more)` : '';
+                showNotification(
+                  'info',
+                  'New Order Received!',
+                  `Order #${newest.orderNumber} from ${newest.customer?.fullName || 'Customer'} (৳${Number(newest.totalAmount || 0).toLocaleString()})${extraCount}`,
+                  7000
+                );
+                if (isOrderSoundAlertEnabled()) {
+                  playNewOrderChime();
+                }
+              }
+            }
+          }
         }
-      } else {
+      } else if (!silent) {
         console.warn('Order sync received non-success response:', res.error);
       }
     } catch (e) {
-      console.warn('Order sync error:', e);
+      if (!silent) {
+        console.warn('Order sync error:', e);
+      }
     } finally {
-      setIsOrdersLoading(false);
+      if (!silent) {
+        setIsOrdersLoading(false);
+      }
     }
-  }, [isAdminLoggedIn, isAuthInitializing, currentUser, hasPermission]);
+  }, [isAdminLoggedIn, isAuthInitializing, currentUser, hasPermission, showNotification]);
+
+  useEffect(() => {
+    if (!isAdminLoggedIn || !isAuthInitializing) {
+      if (!isAdminLoggedIn) {
+        hasInitializedOrderAlertRef.current = false;
+        seenOrderIdsRef.current.clear();
+        lastOrderTotalRef.current = 0;
+      }
+    }
+  }, [isAdminLoggedIn, isAuthInitializing]);
 
   useEffect(() => {
     if (!isAdminLoggedIn || isAuthInitializing || !currentUser) return;
@@ -293,6 +349,24 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     orderQueryFilters.sortBy,
     refreshOrders,
   ]);
+
+  // Background polling for instant admin new-order alert chime & live dashboard sync
+  useEffect(() => {
+    if (!isAdminLoggedIn || isAuthInitializing || !currentUser) return;
+    const canViewOrders =
+      currentUser.role === 'super_admin' ||
+      hasPermission('order.view') ||
+      hasPermission('order.manage') ||
+      hasPermission('canManageOrders');
+    if (!canViewOrders) return;
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void refreshOrders({ silent: true });
+    }, 20000);
+
+    return () => window.clearInterval(timer);
+  }, [isAdminLoggedIn, isAuthInitializing, currentUser, hasPermission, refreshOrders]);
 
   // Load complete catalog when switching to admin view
   const loadAdminAllProducts = useCallback(async () => {

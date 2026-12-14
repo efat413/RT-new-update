@@ -50,6 +50,9 @@ export interface Env {
   FB_APP_SECRET?: string;
   FB_PAGE_ID?: string;
   FB_WEBHOOK_VERIFY_TOKEN?: string;
+  // Instant Telegram Order Notification Secrets
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
   [key: string]: any;
 }
 
