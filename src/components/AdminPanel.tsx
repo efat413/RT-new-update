@@ -578,6 +578,7 @@ const AdminPanelContent: React.FC = () => {
   const [prodBuyingPrice, setProdBuyingPrice] = useState<number | string>('');
   const [showBuyingPrice, setShowBuyingPrice] = useState(false);
   const [showUnitProfit, setShowUnitProfit] = useState(false);
+  const [showOrderCostProfit, setShowOrderCostProfit] = useState(false);
   const [prodCategory, setProdCategory] = useState('');
   const [prodDescription, setProdDescription] = useState('');
   const [prodImage, setProdImage] = useState('');
@@ -3773,6 +3774,27 @@ const AdminPanelContent: React.FC = () => {
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
+                {(isSuperAdmin || canViewBuyingPrice || canViewProfit) && (
+                  <button
+                    type="button"
+                    id="admin-toggle-order-cost-profit-btn"
+                    onClick={() => setShowOrderCostProfit((prev) => !prev)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all active:scale-95 cursor-pointer border ${
+                      showOrderCostProfit
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500'
+                        : 'bg-slate-800 hover:bg-slate-900 text-white border-slate-700'
+                    }`}
+                    title={showOrderCostProfit ? 'Hide Cost & Profit amounts' : 'Show Cost & Profit amounts'}
+                    aria-label={showOrderCostProfit ? 'Hide Cost & Profit amounts' : 'Show Cost & Profit amounts'}
+                  >
+                    {showOrderCostProfit ? (
+                      <EyeOff className="w-3.5 h-3.5 text-white" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                    <span>{showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   id="admin-ip-blacklist-btn"
@@ -4217,10 +4239,26 @@ const AdminPanelContent: React.FC = () => {
                                       if (!hasCost && !hasProfit) return null;
                                       const isLoss = (profitVal || 0) < 0;
                                       return (
-                                        <div className={`flex items-center gap-1.5 mt-0.5 text-[9px] font-mono ${isLoss ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                          {hasCost && <span>Cost: ৳{it.buyingPriceSnapshot}</span>}
+                                        <div className={`flex items-center gap-1.5 mt-0.5 text-[9px] font-mono ${
+                                          !showOrderCostProfit
+                                            ? 'text-slate-400'
+                                            : isLoss
+                                            ? 'text-rose-600'
+                                            : 'text-emerald-700'
+                                        }`}>
+                                          {hasCost && (
+                                            <span>Cost: {showOrderCostProfit ? `৳${it.buyingPriceSnapshot}` : '••••'}</span>
+                                          )}
                                           {hasCost && hasProfit && <span>•</span>}
-                                          {hasProfit && <span>{isLoss ? `Loss: -৳${Math.abs(profitVal!)}` : `Profit: ৳${profitVal}`}</span>}
+                                          {hasProfit && (
+                                            <span>
+                                              {!showOrderCostProfit
+                                                ? 'Profit: ••••'
+                                                : isLoss
+                                                ? `Loss: -৳${Math.abs(profitVal!)}`
+                                                : `Profit: ৳${profitVal}`}
+                                            </span>
+                                          )}
                                         </div>
                                       );
                                     })()}
@@ -4296,22 +4334,43 @@ const AdminPanelContent: React.FC = () => {
                                   </div>
                                 )}
 
-                                {canViewProfit && ord.totalGrossProfit !== undefined && (
-                                  <div className={`p-1.5 border rounded-lg flex items-center justify-between text-[10px] font-mono ${
-                                    ord.totalGrossProfit < 0
+                                {((canViewProfit && ord.totalGrossProfit !== undefined) || (canViewBuyingPrice && ord.totalCost !== undefined)) && (
+                                  <div className={`p-1.5 border rounded-lg flex items-center justify-between gap-2 text-[10px] font-mono ${
+                                    !showOrderCostProfit
+                                      ? 'bg-slate-50 border-slate-200 text-slate-600'
+                                      : (ord.totalGrossProfit ?? 0) < 0
                                       ? 'bg-rose-50 border-rose-200 text-rose-900'
                                       : 'bg-emerald-50 border-emerald-200 text-emerald-900'
                                   }`}>
-                                    {canViewBuyingPrice && ord.totalCost !== undefined ? (
-                                      <span>Cost: ৳{(ord.totalCost || 0).toLocaleString()}</span>
-                                    ) : (
-                                      <span className="text-slate-500 font-sans text-[9px] uppercase tracking-wider font-semibold">Net Result</span>
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowOrderCostProfit((prev) => !prev)}
+                                        className="p-0.5 rounded hover:bg-black/5 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+                                        title={showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}
+                                        aria-label={showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}
+                                      >
+                                        {showOrderCostProfit ? (
+                                          <EyeOff className="w-3 h-3" />
+                                        ) : (
+                                          <Eye className="w-3 h-3" />
+                                        )}
+                                      </button>
+                                      {canViewBuyingPrice && ord.totalCost !== undefined ? (
+                                        <span>Cost: {showOrderCostProfit ? `৳${(ord.totalCost || 0).toLocaleString()}` : '••••'}</span>
+                                      ) : (
+                                        <span className="text-slate-500 font-sans text-[9px] uppercase tracking-wider font-semibold">Net Result</span>
+                                      )}
+                                    </div>
+                                    {canViewProfit && ord.totalGrossProfit !== undefined && (
+                                      <span className="font-bold shrink-0">
+                                        {!showOrderCostProfit
+                                          ? 'Profit: ••••'
+                                          : ord.totalGrossProfit < 0
+                                          ? `Loss: -৳${Math.abs(ord.totalGrossProfit).toLocaleString()}`
+                                          : `Profit: ৳${ord.totalGrossProfit.toLocaleString()}`}
+                                      </span>
                                     )}
-                                    <span className="font-bold">
-                                      {ord.totalGrossProfit < 0
-                                        ? `Loss: -৳${Math.abs(ord.totalGrossProfit).toLocaleString()}`
-                                        : `Profit: ৳${ord.totalGrossProfit.toLocaleString()}`}
-                                    </span>
                                   </div>
                                 )}
 
@@ -10498,20 +10557,39 @@ const AdminPanelContent: React.FC = () => {
                   </div>
 
                   {/* Permission-Guarded Profit / Loss Estimation */}
-                  {canViewProfit && (() => {
+                  {(canViewProfit || canViewBuyingPrice) && (() => {
                     return (
                       <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-slate-500">Estimated Cost &amp; Profit:</span>
+                        <div className="flex items-center gap-1.5 text-slate-500">
+                          <button
+                            type="button"
+                            onClick={() => setShowOrderCostProfit((prev) => !prev)}
+                            className="p-0.5 rounded hover:bg-slate-200/70 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                            title={showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}
+                            aria-label={showOrderCostProfit ? 'Hide Cost & Profit' : 'Show Cost & Profit'}
+                          >
+                            {showOrderCostProfit ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                          <span>Estimated Cost &amp; Profit:</span>
+                        </div>
                         <div className="flex items-center gap-2">
                           {canViewBuyingPrice && (
                             <>
-                              <span className="text-slate-600">Cost: ৳{editLiveCost.toLocaleString()}</span>
-                              <span className="text-slate-300">•</span>
+                              <span className="text-slate-600">
+                                Cost: {showOrderCostProfit ? `৳${editLiveCost.toLocaleString()}` : '••••'}
+                              </span>
+                              {canViewProfit && <span className="text-slate-300">•</span>}
                             </>
                           )}
-                          <span className={editLiveProfit < 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
-                            {editLiveProfit < 0 ? `Loss: -৳${Math.abs(editLiveProfit).toLocaleString()}` : `Profit: ৳${editLiveProfit.toLocaleString()}`}
-                          </span>
+                          {canViewProfit && (
+                            <span className={!showOrderCostProfit ? 'text-slate-500 font-bold' : editLiveProfit < 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
+                              {!showOrderCostProfit
+                                ? 'Profit: ••••'
+                                : editLiveProfit < 0
+                                ? `Loss: -৳${Math.abs(editLiveProfit).toLocaleString()}`
+                                : `Profit: ৳${editLiveProfit.toLocaleString()}`}
+                            </span>
+                          )}
                         </div>
                       </div>
                     );
