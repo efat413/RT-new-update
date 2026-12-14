@@ -50,6 +50,24 @@ export function resolveD1Credentials(rootDir, env = process.env) {
     }
   }
 
+  if (!databaseName || !databaseId) {
+    const jsonPath = path.join(rootDir, 'wrangler.json');
+    if (fs.existsSync(jsonPath)) {
+      try {
+        const parsedJson = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        const entry = Array.isArray(parsedJson?.d1_databases) ? parsedJson.d1_databases[0] : null;
+        if (!databaseName && typeof entry?.database_name === 'string' && entry.database_name !== PLACEHOLDER_D1_NAME) {
+          databaseName = entry.database_name.trim();
+        }
+        if (!databaseId && typeof entry?.database_id === 'string' && entry.database_id !== PLACEHOLDER_D1_ID) {
+          databaseId = entry.database_id.trim();
+        }
+      } catch {
+        // Ignore malformed JSON here; applyD1ToJson will report if needed
+      }
+    }
+  }
+
   return { databaseName, databaseId };
 }
 
@@ -148,29 +166,15 @@ export function injectD1Config({
   }
 
   if (ifEnv) {
-    const hasBoth =
-      Boolean(targetName) &&
-      Boolean(targetId) &&
-      targetName !== PLACEHOLDER_D1_NAME &&
-      targetId !== PLACEHOLDER_D1_ID;
+    const envName = typeof env.D1_DATABASE_NAME === 'string' ? env.D1_DATABASE_NAME.trim() : '';
+    const envId = typeof env.D1_DATABASE_ID === 'string' ? env.D1_DATABASE_ID.trim() : '';
+    const hasEnvPair =
+      Boolean(envName) &&
+      Boolean(envId) &&
+      envName !== PLACEHOLDER_D1_NAME &&
+      envId !== PLACEHOLDER_D1_ID;
 
-    if (!hasBoth) {
-      const missingVars = [];
-      if (!targetName || targetName === PLACEHOLDER_D1_NAME) missingVars.push('D1_DATABASE_NAME');
-      if (!targetId || targetId === PLACEHOLDER_D1_ID) missingVars.push('D1_DATABASE_ID');
-      const isCloudflareCI = Boolean(
-        env.WORKERS_CI || env.WORKERS_CI_BRANCH || env.WORKERS_CI_BUILD_UUID || env.CF_PAGES
-      );
-      if (isCloudflareCI) {
-        const detectedD1Keys = Object.keys(env).filter((k) => /d1|database/i.test(k));
-        const detectedNote =
-          detectedD1Keys.length > 0
-            ? ` Detected build env keys matching D1/DATABASE: ${detectedD1Keys.join(', ')}.`
-            : ' Detected 0 build env keys matching D1/DATABASE.';
-        throw new Error(
-          `Missing build variable(s): ${missingVars.join(', ')}.${detectedNote} Cloudflare has TWO "Variables and secrets" sections: Worker Runtime "Settings -> Variables and Secrets" is NOT passed to builds. Add ${missingVars.join(' and ')} inside "Settings -> Build -> Build variables and secrets" (for Production builds).`
-        );
-      }
+    if (!hasEnvPair) {
       return { skipped: true, changed: false };
     }
   }
