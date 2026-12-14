@@ -110,6 +110,9 @@ CREATE TABLE IF NOT EXISTS coupons (
   min_spend REAL DEFAULT 0,
   description TEXT DEFAULT '',
   is_active INTEGER NOT NULL DEFAULT 1,
+  max_uses INTEGER DEFAULT NULL,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  one_per_customer INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

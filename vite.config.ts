@@ -3879,17 +3879,28 @@ function localApiDevPlugin(): Plugin {
 
             return readBody((body) => {
               const c = body?.coupon || body || {};
-              const code = String(c.code || '').trim();
+              const code = String(c.code || '').trim().toUpperCase();
               if (!code) {
                 res.statusCode = 400;
                 res.setHeader('Content-Type', 'application/json');
                 return res.end(JSON.stringify({ success: false, error: 'Coupon code is required.' }));
               }
-              const idx = devCoupons.findIndex((item) => item.code.toUpperCase() === code.toUpperCase());
-              if (idx >= 0) devCoupons[idx] = c;
-              else devCoupons.push(c);
+              const parsedMaxUses =
+                c.maxUses !== undefined && c.maxUses !== null && c.maxUses !== '' && Number(c.maxUses) >= 1
+                  ? Math.floor(Number(c.maxUses))
+                  : null;
+              const idx = devCoupons.findIndex((item) => item.code.toUpperCase() === code);
+              const normalizedCoupon = {
+                ...c,
+                code,
+                maxUses: parsedMaxUses,
+                usedCount: idx >= 0 ? (devCoupons[idx].usedCount ?? 0) : Math.max(0, Math.floor(Number(c.usedCount) || 0)),
+                onePerCustomer: Boolean(c.onePerCustomer),
+              };
+              if (idx >= 0) devCoupons[idx] = normalizedCoupon;
+              else devCoupons.push(normalizedCoupon);
               res.statusCode = 201;
-              return res.end(JSON.stringify({ success: true, coupon: c }));
+              return res.end(JSON.stringify({ success: true, coupon: normalizedCoupon }));
             });
           }
         }
@@ -3906,7 +3917,24 @@ function localApiDevPlugin(): Plugin {
               const updates = body.updates || body.coupon || body;
               const idx = devCoupons.findIndex((c) => c.code.toUpperCase() === code);
               if (idx >= 0) {
-                devCoupons[idx] = { ...devCoupons[idx], ...updates };
+                const current = devCoupons[idx];
+                const nextMaxUses =
+                  updates.maxUses !== undefined
+                    ? (updates.maxUses !== null && updates.maxUses !== '' && Number(updates.maxUses) >= 1
+                        ? Math.floor(Number(updates.maxUses))
+                        : null)
+                    : (current.maxUses ?? null);
+                const nextUsedCount =
+                  updates.usedCount !== undefined && Number.isFinite(Number(updates.usedCount)) && Number(updates.usedCount) >= 0
+                    ? Math.floor(Number(updates.usedCount))
+                    : (current.usedCount ?? 0);
+                devCoupons[idx] = {
+                  ...current,
+                  ...updates,
+                  maxUses: nextMaxUses,
+                  usedCount: nextUsedCount,
+                  onePerCustomer: updates.onePerCustomer !== undefined ? Boolean(updates.onePerCustomer) : Boolean(current.onePerCustomer),
+                };
                 res.statusCode = 200;
                 return res.end(JSON.stringify({ success: true, coupon: devCoupons[idx] }));
               }
@@ -5258,8 +5286,53 @@ function localApiDevPlugin(): Plugin {
               const paymentStatus = paymentMethod === 'dbbl' ? 'Unverified' : 'Pending';
               const shippingStatus = 'Pending';
 
+              // Validate and enforce dev coupon usage limits before saving order
+              const cleanDevCouponCode = typeof rawOrder.couponCode === 'string' ? rawOrder.couponCode.trim().toUpperCase() : '';
+              const matchedDevCoupon = cleanDevCouponCode
+                ? devCoupons.find((c) => c.code.toUpperCase() === cleanDevCouponCode && c.isActive)
+                : undefined;
+              let appliedDevCouponCode: string | undefined = undefined;
+
+              if (matchedDevCoupon) {
+                if (
+                  matchedDevCoupon.maxUses != null &&
+                  matchedDevCoupon.maxUses > 0 &&
+                  (matchedDevCoupon.usedCount ?? 0) >= matchedDevCoupon.maxUses
+                ) {
+                  rollbackOrderRateLimitDev(clientIp);
+                  res.statusCode = 400;
+                  return res.end(JSON.stringify({
+                    success: false,
+                    error: `Promo code "${matchedDevCoupon.code}" has reached its maximum usage limit.`,
+                  }));
+                }
+                if (matchedDevCoupon.onePerCustomer) {
+                  const suffix11 = cleanPhone.slice(-11);
+                  const prevUsed = devOrders.some((o) => {
+                    if (o.shippingStatus === 'Cancelled') return false;
+                    if (String(o.couponCode || '').toUpperCase() !== matchedDevCoupon.code.toUpperCase()) return false;
+                    const p = String(o.customer?.phone || '').replace(/\D/g, '');
+                    return p === cleanPhone || (suffix11.length === 11 && p.endsWith(suffix11));
+                  });
+                  if (prevUsed) {
+                    rollbackOrderRateLimitDev(clientIp);
+                    res.statusCode = 400;
+                    return res.end(JSON.stringify({
+                      success: false,
+                      error: `You have already used promo code "${matchedDevCoupon.code}" with this phone number.`,
+                    }));
+                  }
+                }
+                const devSubtotal = verifiedItems.reduce((sum: number, it: any) => sum + Number(it.sellingPriceSnapshot || 0) * Number(it.quantity || 1), 0);
+                if (!matchedDevCoupon.minSpend || devSubtotal >= Number(matchedDevCoupon.minSpend)) {
+                  appliedDevCouponCode = matchedDevCoupon.code;
+                }
+              }
+
               const order = {
                 ...rawOrder,
+                couponCode: appliedDevCouponCode,
+                discountAmount: appliedDevCouponCode ? rawOrder.discountAmount : 0,
                 userId: devUserId,
                 userEmail: devUserEmail,
                 customer: orderCustomer,
@@ -5295,6 +5368,10 @@ function localApiDevPlugin(): Plugin {
                 if (prod) {
                   prod.stock = Math.max(0, prod.stock - it.quantity);
                 }
+              }
+
+              if (appliedDevCouponCode && matchedDevCoupon) {
+                matchedDevCoupon.usedCount = (matchedDevCoupon.usedCount ?? 0) + 1;
               }
 
               devOrders.unshift(order);
@@ -5348,6 +5425,8 @@ function localApiDevPlugin(): Plugin {
                 'sold out during checkout',
                 'does not exist',
                 'already exists',
+                'maximum usage limit',
+                'already used promo code',
               ].some((pattern) => errMsg.includes(pattern));
               const hasSqlOrDbLeak = /sqlite|syntax error|d1_error|table |column |foreign key|prepare|bind|database/i.test(errMsg);
               if (isClientValidationError && !hasSqlOrDbLeak) {
@@ -5879,6 +5958,17 @@ function localApiDevPlugin(): Plugin {
                   }
                 }
 
+                if (old.couponCode && ((!wasCancelled && isNowCancelled) || (wasCancelled && !isNowCancelled))) {
+                  const devCoupon = devCoupons.find((c) => c.code.toUpperCase() === String(old.couponCode).toUpperCase());
+                  if (devCoupon) {
+                    if (!wasCancelled && isNowCancelled) {
+                      devCoupon.usedCount = Math.max(0, (devCoupon.usedCount ?? 0) - 1);
+                    } else if (wasCancelled && !isNowCancelled) {
+                      devCoupon.usedCount = (devCoupon.usedCount ?? 0) + 1;
+                    }
+                  }
+                }
+
                 const canViewBuying = isSuperRole || hasDevPermission(authResult.auth!, 'product.view_buying_price');
                 const canViewProf = isSuperRole || hasDevPermission(authResult.auth!, 'report.profit') || hasDevPermission(authResult.auth!, 'product.view_profit');
 
@@ -5903,6 +5993,12 @@ function localApiDevPlugin(): Plugin {
                     const prod = devProducts.find((p) => p.id === it.product.id);
                     if (prod) prod.stock = prod.stock + it.quantity;
                   }
+                }
+              }
+              if (target.couponCode) {
+                const devCoupon = devCoupons.find((c) => c.code.toUpperCase() === String(target.couponCode).toUpperCase());
+                if (devCoupon) {
+                  devCoupon.usedCount = Math.max(0, (devCoupon.usedCount ?? 0) - 1);
                 }
               }
             }

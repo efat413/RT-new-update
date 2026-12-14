@@ -16,6 +16,9 @@ import {
   AlertCircle,
   X,
   Megaphone,
+  Users,
+  RotateCcw,
+  UserCheck,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { Coupon } from '../types';
@@ -36,6 +39,10 @@ export const AdminVouchersTab: React.FC = () => {
   const [formDiscountType, setFormDiscountType] = useState<'percentage' | 'fixed' | 'free_shipping'>('percentage');
   const [formDiscountValue, setFormDiscountValue] = useState<number>(10);
   const [formMinSpend, setFormMinSpend] = useState<string>('');
+  const [formMaxUses, setFormMaxUses] = useState<string>('');
+  const [formOnePerCustomer, setFormOnePerCustomer] = useState<boolean>(false);
+  const [formUsedCount, setFormUsedCount] = useState<number>(0);
+  const [formResetUsedCount, setFormResetUsedCount] = useState<boolean>(false);
   const [formDescription, setFormDescription] = useState('');
   const [formIsActive, setFormIsActive] = useState(true);
   const [formError, setFormError] = useState('');
@@ -60,6 +67,10 @@ export const AdminVouchersTab: React.FC = () => {
     setFormDiscountType('percentage');
     setFormDiscountValue(10);
     setFormMinSpend('');
+    setFormMaxUses('');
+    setFormOnePerCustomer(false);
+    setFormUsedCount(0);
+    setFormResetUsedCount(false);
     setFormDescription('');
     setFormIsActive(true);
     setFormError('');
@@ -72,6 +83,10 @@ export const AdminVouchersTab: React.FC = () => {
     setFormDiscountType(c.discountType);
     setFormDiscountValue(c.discountValue);
     setFormMinSpend(c.minSpend ? c.minSpend.toString() : '');
+    setFormMaxUses(c.maxUses != null && c.maxUses > 0 ? c.maxUses.toString() : '');
+    setFormOnePerCustomer(Boolean(c.onePerCustomer));
+    setFormUsedCount(c.usedCount ?? 0);
+    setFormResetUsedCount(false);
     setFormDescription(c.description || '');
     setFormIsActive(c.isActive);
     setFormError('');
@@ -104,6 +119,16 @@ export const AdminVouchersTab: React.FC = () => {
       return;
     }
 
+    let maxUsesVal: number | null = null;
+    if (formMaxUses.trim()) {
+      const parsedMax = Number(formMaxUses.trim());
+      if (!Number.isFinite(parsedMax) || !Number.isInteger(parsedMax) || parsedMax < 1) {
+        setFormError('Maximum usage limit must be a whole number of at least 1 (or leave empty for unlimited).');
+        return;
+      }
+      maxUsesVal = parsedMax;
+    }
+
     const couponData: Coupon = {
       code: cleanCode,
       discountType: formDiscountType,
@@ -111,6 +136,11 @@ export const AdminVouchersTab: React.FC = () => {
       minSpend: minSpendNum,
       description: formDescription.trim() || `${formDiscountType === 'percentage' ? `${val}% Off` : formDiscountType === 'fixed' ? `৳${val} Off` : 'Free Shipping'} on orders`,
       isActive: formIsActive,
+      maxUses: maxUsesVal,
+      onePerCustomer: formOnePerCustomer,
+      ...(editingCouponCode
+        ? { usedCount: formResetUsedCount ? 0 : formUsedCount }
+        : { usedCount: 0 }),
     };
 
     if (editingCouponCode) {
@@ -146,8 +176,12 @@ export const AdminVouchersTab: React.FC = () => {
         : 'FREE NATIONWIDE DELIVERY';
 
     const minSpendText = c.minSpend ? ` (Minimum order ৳${c.minSpend.toLocaleString()})` : '';
+    const limitText =
+      c.maxUses != null && c.maxUses > 0
+        ? `\n⚡ Limited to the first ${c.maxUses} orders only!`
+        : '';
 
-    const caption = `🔥 Special Promo from Rongdhonu Trade! 🔥\nGet ${discountText}${minSpendText} on your next order.\nUse secret promo code: *${c.code}* at checkout.\n\n🛒 Order now: ${window.location.origin}\nCash on Delivery & Direct DBBL / NexusPay available!`;
+    const caption = `🔥 Special Promo from Rongdhonu Trade! 🔥\nGet ${discountText}${minSpendText} on your next order.${limitText}\nUse secret promo code: *${c.code}* at checkout.\n\n🛒 Order now: ${window.location.origin}\nCash on Delivery & Direct DBBL / NexusPay available!`;
 
     navigator.clipboard.writeText(caption);
     setCopiedCaptionCode(c.code);
@@ -432,6 +466,68 @@ export const AdminVouchersTab: React.FC = () => {
                 </div>
               </div>
 
+              {/* Usage Limit Progress & Per-Customer Guard */}
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
+                {(() => {
+                  const used = c.usedCount ?? 0;
+                  const max = c.maxUses != null && c.maxUses > 0 ? c.maxUses : null;
+                  const isExhausted = max !== null && used >= max;
+                  const pct = max ? Math.min(100, Math.round((used / max) * 100)) : 0;
+                  const remaining = max ? Math.max(0, max - used) : null;
+
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-1.5 text-slate-700 font-semibold">
+                          <Users className="w-3.5 h-3.5 text-purple-600" />
+                          <span className="tabular-nums">
+                            {max !== null ? (
+                              <>Used: {used} / {max}</>
+                            ) : (
+                              <>Used: {used} · Unlimited</>
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {c.onePerCustomer && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+                              title="Each customer phone number can redeem this code once"
+                            >
+                              <UserCheck className="w-3 h-3" />
+                              1× / Phone
+                            </span>
+                          )}
+                          {max !== null && (
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                                isExhausted
+                                  ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                                  : remaining !== null && remaining <= 3
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              }`}
+                            >
+                              {isExhausted ? 'Limit Reached' : `${remaining} left`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {max !== null && (
+                        <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              isExhausted ? 'bg-rose-500' : pct >= 80 ? 'bg-amber-500' : 'bg-purple-600'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+
               {/* Description */}
               <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                 {c.description || 'No description provided.'}
@@ -487,8 +583,8 @@ export const AdminVouchersTab: React.FC = () => {
       {/* CREATE / EDIT MODAL */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200">
-            <div className="h-2 w-full bg-gradient-to-r from-purple-500 via-pink-500 to-rose-500" />
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white rounded-3xl shadow-2xl border border-slate-200">
+            <div className="h-2 w-full bg-gradient-to-r from-purple-500 via-pink-500 to-rose-500 sticky top-0 z-10" />
 
             <div className="p-6 space-y-4">
               <div className="flex items-center justify-between">
@@ -500,7 +596,7 @@ export const AdminVouchersTab: React.FC = () => {
                     <h3 className="font-bold text-base text-slate-800">
                       {editingCouponCode ? `Edit Voucher: ${editingCouponCode}` : 'Create New Voucher'}
                     </h3>
-                    <p className="text-xs text-slate-500">Configure discount percentage and minimum order spend</p>
+                    <p className="text-xs text-slate-500">Configure discount value, usage cap, and order spend</p>
                   </div>
                 </div>
                 <button
@@ -626,6 +722,93 @@ export const AdminVouchersTab: React.FC = () => {
                   <p className="text-[11px] text-slate-400">
                     Order subtotal must meet or exceed this amount to apply the discount.
                   </p>
+                </div>
+
+                {/* Usage Limit (Max Customers / Orders) */}
+                <div className="space-y-2 p-3.5 bg-purple-50/50 rounded-2xl border border-purple-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      Total Usage Limit <span className="text-slate-400 font-normal lowercase">(optional)</span>
+                    </label>
+                    {editingCouponCode && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono font-bold text-purple-700">
+                          Used: {formResetUsedCount ? 0 : formUsedCount}
+                        </span>
+                        {formUsedCount > 0 && !formResetUsedCount && (
+                          <button
+                            type="button"
+                            onClick={() => setFormResetUsedCount(true)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-purple-200 text-[10px] font-bold text-purple-700 hover:bg-purple-100 transition-colors cursor-pointer"
+                            title="Reset usage counter back to 0 when saving"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Reset to 0
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="Leave empty for Unlimited (e.g. 10 or 20)"
+                    value={formMaxUses}
+                    onChange={(e) => setFormMaxUses(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-purple-200 rounded-xl text-xs font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] text-slate-500 mr-1">Quick set:</span>
+                    {[10, 20, 50, 100].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setFormMaxUses(String(preset))}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono transition-colors cursor-pointer ${
+                          formMaxUses === String(preset)
+                            ? 'bg-purple-600 text-white'
+                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-purple-50'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setFormMaxUses('')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        formMaxUses === ''
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Unlimited
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500">
+                    Automatically stops working once redeemed by this many orders (e.g., first 10 or 20 orders).
+                  </p>
+                </div>
+
+                {/* 1 Use Per Customer Phone Toggle */}
+                <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200">
+                  <div>
+                    <span className="text-xs font-bold text-slate-800 block">1 Use Per Customer (Phone)</span>
+                    <span className="text-[11px] text-slate-500">Prevent the same phone number from reusing this code</span>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formOnePerCustomer}
+                      onChange={(e) => setFormOnePerCustomer(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                  </label>
                 </div>
 
                 {/* Description */}

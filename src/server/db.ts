@@ -3051,7 +3051,97 @@ export async function deleteReviewImageFromD1(
 // 5. COUPONS / VOUCHERS DATABASE OPERATIONS
 // ==============================================================
 
+const couponColumnsCache = new WeakMap<object, Set<string>>();
+const couponHealingAttempted = new WeakSet<object>();
+
+const BASE_COUPON_COLUMNS = new Set([
+  'code',
+  'discount_type',
+  'discount_value',
+  'min_spend',
+  'description',
+  'is_active',
+]);
+
+export function normalizeCouponMaxUses(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const parsed = Math.floor(Number(raw));
+  if (!Number.isFinite(parsed) || parsed < 1) return null;
+  return parsed;
+}
+
+export async function getCouponTableColumns(db: D1Database): Promise<{ columns: Set<string>; hasMetadata: boolean }> {
+  const cached = couponColumnsCache.get(db as object);
+  if (cached && cached.size > 0) {
+    return { columns: cached, hasMetadata: true };
+  }
+  try {
+    const prep = db.prepare("SELECT name FROM pragma_table_info('coupons')");
+    if (prep && typeof prep.all === 'function') {
+      const res = await prep.all<{ name: string }>();
+      if (res?.results && res.results.length > 0) {
+        const cols = new Set(res.results.map((r) => String(r.name || '').toLowerCase()));
+        couponColumnsCache.set(db as object, cols);
+        return { columns: cols, hasMetadata: true };
+      }
+    }
+  } catch {
+    // Graceful fallback when running against mock D1 test databases
+  }
+  return { columns: new Set(BASE_COUPON_COLUMNS), hasMetadata: false };
+}
+
+export async function ensureCouponTableSchema(db: D1Database): Promise<Set<string>> {
+  let { columns, hasMetadata } = await getCouponTableColumns(db);
+  if (!hasMetadata) {
+    // Mock D1 in existing unit tests: stick to base schema so existing mocks never fail
+    return columns;
+  }
+
+  if (!couponHealingAttempted.has(db as object)) {
+    couponHealingAttempted.add(db as object);
+
+    const alterations: Array<{ col: string; sql: string }> = [
+      { col: 'max_uses', sql: 'ALTER TABLE coupons ADD COLUMN max_uses INTEGER DEFAULT NULL' },
+      { col: 'used_count', sql: 'ALTER TABLE coupons ADD COLUMN used_count INTEGER NOT NULL DEFAULT 0' },
+      { col: 'one_per_customer', sql: 'ALTER TABLE coupons ADD COLUMN one_per_customer INTEGER NOT NULL DEFAULT 0' },
+    ];
+
+    let modified = false;
+    for (const alt of alterations) {
+      if (!columns.has(alt.col)) {
+        try {
+          await db.prepare(alt.sql).run();
+          modified = true;
+          console.log(`[D1] Self-healed: added missing ${alt.col} column to coupons table.`);
+        } catch (err: any) {
+          console.warn(`[D1] ${alt.col} column addition notice:`, err?.message || err);
+        }
+      }
+    }
+
+    if (modified) {
+      couponColumnsCache.delete(db as object);
+      const refreshed = await getCouponTableColumns(db);
+      columns = refreshed.columns;
+    }
+  }
+
+  return columns;
+}
+
+export function buildCouponSelectColumns(cols?: Set<string>): string {
+  if (cols && cols.has('max_uses') && cols.has('used_count') && cols.has('one_per_customer')) {
+    return `${COUPON_COLUMNS}, max_uses, used_count, one_per_customer`;
+  }
+  return COUPON_COLUMNS;
+}
+
 export function rowToCoupon(row: CouponRow): Coupon {
+  const maxUses = normalizeCouponMaxUses(row.max_uses);
+  const usedCount = row.used_count != null && Number.isFinite(Number(row.used_count))
+    ? Math.max(0, Math.floor(Number(row.used_count)))
+    : 0;
   return {
     code: row.code,
     discountType: row.discount_type as any,
@@ -3059,18 +3149,25 @@ export function rowToCoupon(row: CouponRow): Coupon {
     minSpend: row.min_spend != null ? Number(row.min_spend) : undefined,
     description: row.description || '',
     isActive: Boolean(row.is_active),
+    maxUses,
+    usedCount,
+    onePerCustomer: Boolean(row.one_per_customer),
   };
 }
 
 export async function getAllCoupons(db: D1Database, activeOnly: boolean = false): Promise<Coupon[]> {
+  const cols = await ensureCouponTableSchema(db);
+  const selectCols = buildCouponSelectColumns(cols);
   const query = activeOnly
-    ? `SELECT ${COUPON_COLUMNS} FROM coupons WHERE is_active = 1 ORDER BY code ASC`
-    : `SELECT ${COUPON_COLUMNS} FROM coupons ORDER BY code ASC`;
+    ? `SELECT ${selectCols} FROM coupons WHERE is_active = 1 ORDER BY code ASC`
+    : `SELECT ${selectCols} FROM coupons ORDER BY code ASC`;
   const result = await db.prepare(query).all<CouponRow>();
   return (result.results || []).map(rowToCoupon);
 }
 
 export async function insertCoupon(db: D1Database, coupon: Coupon): Promise<Coupon> {
+  const cols = await ensureCouponTableSchema(db);
+  const selectCols = buildCouponSelectColumns(cols);
   const code = coupon.code.toUpperCase().trim();
 
   const existing = await db.prepare('SELECT code FROM coupons WHERE code = ?').bind(code).first();
@@ -3078,22 +3175,48 @@ export async function insertCoupon(db: D1Database, coupon: Coupon): Promise<Coup
     return updateCouponInD1(db, code, coupon);
   }
 
-  await db
-    .prepare(`
-      INSERT INTO coupons (code, discount_type, discount_value, min_spend, description, is_active, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-    `)
-    .bind(
-      code,
-      coupon.discountType,
-      Number(coupon.discountValue) || 0,
-      coupon.minSpend != null ? Number(coupon.minSpend) : null,
-      coupon.description || '',
-      coupon.isActive ? 1 : 0
-    )
-    .run();
+  const maxUses = normalizeCouponMaxUses(coupon.maxUses);
+  const usedCount = coupon.usedCount != null && Number.isFinite(Number(coupon.usedCount))
+    ? Math.max(0, Math.floor(Number(coupon.usedCount)))
+    : 0;
+  const onePerCustomer = coupon.onePerCustomer ? 1 : 0;
 
-  const row = await db.prepare(`SELECT ${COUPON_COLUMNS} FROM coupons WHERE code = ?`).bind(code).first<CouponRow>();
+  if (cols.has('max_uses') && cols.has('used_count') && cols.has('one_per_customer')) {
+    await db
+      .prepare(`
+        INSERT INTO coupons (code, discount_type, discount_value, min_spend, description, is_active, max_uses, used_count, one_per_customer, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      `)
+      .bind(
+        code,
+        coupon.discountType,
+        Number(coupon.discountValue) || 0,
+        coupon.minSpend != null ? Number(coupon.minSpend) : null,
+        coupon.description || '',
+        coupon.isActive ? 1 : 0,
+        maxUses,
+        usedCount,
+        onePerCustomer
+      )
+      .run();
+  } else {
+    await db
+      .prepare(`
+        INSERT INTO coupons (code, discount_type, discount_value, min_spend, description, is_active, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      `)
+      .bind(
+        code,
+        coupon.discountType,
+        Number(coupon.discountValue) || 0,
+        coupon.minSpend != null ? Number(coupon.minSpend) : null,
+        coupon.description || '',
+        coupon.isActive ? 1 : 0
+      )
+      .run();
+  }
+
+  const row = await db.prepare(`SELECT ${selectCols} FROM coupons WHERE code = ?`).bind(code).first<CouponRow>();
   if (!row) throw new Error('Failed to retrieve inserted coupon');
   return rowToCoupon(row);
 }
@@ -3101,12 +3224,16 @@ export async function insertCoupon(db: D1Database, coupon: Coupon): Promise<Coup
 export async function getCouponByCode(db: D1Database, code: string): Promise<Coupon | null> {
   const clean = code.trim().toUpperCase();
   if (!clean) return null;
-  const row = await db.prepare(`SELECT ${COUPON_COLUMNS} FROM coupons WHERE UPPER(code) = ? LIMIT 1`).bind(clean).first<CouponRow>();
+  const cols = await ensureCouponTableSchema(db);
+  const selectCols = buildCouponSelectColumns(cols);
+  const row = await db.prepare(`SELECT ${selectCols} FROM coupons WHERE UPPER(code) = ? LIMIT 1`).bind(clean).first<CouponRow>();
   return row ? rowToCoupon(row) : null;
 }
 
 export async function updateCouponInD1(db: D1Database, code: string, updates: Partial<Coupon>): Promise<Coupon> {
-  const existing = await db.prepare(`SELECT ${COUPON_COLUMNS} FROM coupons WHERE code = ?`).bind(code).first<CouponRow>();
+  const cols = await ensureCouponTableSchema(db);
+  const selectCols = buildCouponSelectColumns(cols);
+  const existing = await db.prepare(`SELECT ${selectCols} FROM coupons WHERE code = ?`).bind(code).first<CouponRow>();
   if (!existing) throw new Error('Coupon not found.');
 
   const current = rowToCoupon(existing);
@@ -3115,21 +3242,46 @@ export async function updateCouponInD1(db: D1Database, code: string, updates: Pa
   const minSpend = updates.minSpend !== undefined ? (updates.minSpend != null ? Number(updates.minSpend) : null) : (current.minSpend ?? null);
   const description = updates.description ?? current.description;
   const isActive = updates.isActive !== undefined ? (updates.isActive ? 1 : 0) : (current.isActive ? 1 : 0);
+  const maxUses = updates.maxUses !== undefined ? normalizeCouponMaxUses(updates.maxUses) : (current.maxUses ?? null);
+  const usedCount = updates.usedCount !== undefined && Number.isFinite(Number(updates.usedCount))
+    ? Math.max(0, Math.floor(Number(updates.usedCount)))
+    : (current.usedCount ?? 0);
+  const onePerCustomer = updates.onePerCustomer !== undefined
+    ? (updates.onePerCustomer ? 1 : 0)
+    : (current.onePerCustomer ? 1 : 0);
 
-  await db
-    .prepare(`
-      UPDATE coupons SET
-        discount_type = ?,
-        discount_value = ?,
-        min_spend = ?,
-        description = ?,
-        is_active = ?
-      WHERE code = ?
-    `)
-    .bind(discountType, discountValue, minSpend, description, isActive, code)
-    .run();
+  if (cols.has('max_uses') && cols.has('used_count') && cols.has('one_per_customer')) {
+    await db
+      .prepare(`
+        UPDATE coupons SET
+          discount_type = ?,
+          discount_value = ?,
+          min_spend = ?,
+          description = ?,
+          is_active = ?,
+          max_uses = ?,
+          used_count = ?,
+          one_per_customer = ?
+        WHERE code = ?
+      `)
+      .bind(discountType, discountValue, minSpend, description, isActive, maxUses, usedCount, onePerCustomer, code)
+      .run();
+  } else {
+    await db
+      .prepare(`
+        UPDATE coupons SET
+          discount_type = ?,
+          discount_value = ?,
+          min_spend = ?,
+          description = ?,
+          is_active = ?
+        WHERE code = ?
+      `)
+      .bind(discountType, discountValue, minSpend, description, isActive, code)
+      .run();
+  }
 
-  const row = await db.prepare(`SELECT ${COUPON_COLUMNS} FROM coupons WHERE code = ?`).bind(code).first<CouponRow>();
+  const row = await db.prepare(`SELECT ${selectCols} FROM coupons WHERE code = ?`).bind(code).first<CouponRow>();
   if (!row) throw new Error('Failed to retrieve updated coupon');
   return rowToCoupon(row);
 }
@@ -4596,12 +4748,14 @@ export async function insertOrder(
     )
   );
   const cleanCouponCode = order.couponCode && order.couponCode.trim() ? order.couponCode.trim().toUpperCase() : '';
+  const couponCols = cleanCouponCode ? await ensureCouponTableSchema(db) : null;
+  const couponSelectCols = buildCouponSelectColumns(couponCols || undefined);
 
   const [storeSettings, couponRow, d1ProductList] = await Promise.all([
     getStoreSettings(db),
     cleanCouponCode
       ? db
-          .prepare(`SELECT ${COUPON_COLUMNS} FROM coupons WHERE UPPER(code) = ?`)
+          .prepare(`SELECT ${couponSelectCols} FROM coupons WHERE UPPER(code) = ?`)
           .bind(cleanCouponCode)
           .first<CouponRow>()
       : Promise.resolve(null),
@@ -4710,6 +4864,27 @@ export async function insertOrder(
 
   if (couponRow && couponRow.is_active) {
     const coupon = rowToCoupon(couponRow);
+    if (coupon.maxUses != null && coupon.maxUses > 0 && (coupon.usedCount ?? 0) >= coupon.maxUses) {
+      throw new Error(`Promo code "${coupon.code}" has reached its maximum usage limit.`);
+    }
+
+    if (coupon.onePerCustomer) {
+      const suffix11 = cleanCustomerPhone.slice(-11);
+      const prevUsage = await db
+        .prepare(
+          `SELECT id FROM orders
+           WHERE UPPER(coupon_code) = ?
+             AND shipping_status != 'Cancelled'
+             AND (customer_phone = ? OR customer_phone LIKE ?)
+           LIMIT 1`
+        )
+        .bind(coupon.code, cleanCustomerPhone, `%${suffix11}`)
+        .first<{ id: string }>();
+      if (prevUsage) {
+        throw new Error(`You have already used promo code "${coupon.code}" with this phone number.`);
+      }
+    }
+
     const minSpend = coupon.minSpend || 0;
     if (authoritativeSubtotal >= minSpend) {
       finalCouponCode = coupon.code;
@@ -4789,6 +4964,21 @@ export async function insertOrder(
       .bind(totalQty, totalQty, prodId);
   });
 
+  const shouldEnforceCouponAtomic = Boolean(
+    finalCouponCode && couponCols && couponCols.has('used_count') && couponCols.has('max_uses')
+  );
+  const couponRedemptionStmt = shouldEnforceCouponAtomic
+    ? db
+        .prepare(
+          `UPDATE coupons
+           SET used_count = COALESCE(used_count, 0) + 1
+           WHERE UPPER(code) = ?
+             AND is_active = 1
+             AND (max_uses IS NULL OR max_uses <= 0 OR COALESCE(used_count, 0) < max_uses)`
+        )
+        .bind(finalCouponCode!)
+    : null;
+
   let currentOrderNumber = orderNumber;
   let batchSuccess = false;
   let collisionRetries = 0;
@@ -4837,7 +5027,11 @@ export async function insertOrder(
       );
 
     try {
-      const batchResults = await db.batch([orderInsertStmt, ...stockStatements]);
+      const batchStmts: D1PreparedStatement[] = [orderInsertStmt, ...stockStatements];
+      if (couponRedemptionStmt) {
+        batchStmts.push(couponRedemptionStmt);
+      }
+      const batchResults = await db.batch(batchStmts);
       const failed = batchResults.find((r) => !r.success);
       if (failed) {
         const errorText = failed.error || '';
@@ -4854,9 +5048,9 @@ export async function insertOrder(
       }
 
       // Verify that every stock update statement actually affected exactly 1 row
-      const stockResults = batchResults.slice(1);
-      let stockFailureIndex = -1;
       const aggregatedEntries = Array.from(aggregatedQtyByProdId.entries());
+      const stockResults = batchResults.slice(1, 1 + aggregatedEntries.length);
+      let stockFailureIndex = -1;
 
       for (let i = 0; i < aggregatedEntries.length; i++) {
         const sRes = stockResults[i];
@@ -4867,8 +5061,13 @@ export async function insertOrder(
         }
       }
 
+      const couponResult = couponRedemptionStmt ? batchResults[1 + aggregatedEntries.length] : null;
+      const couponChanges = couponResult
+        ? (couponResult?.meta?.changes ?? (couponResult as any)?.changes ?? couponResult?.meta?.rows_written ?? 0)
+        : 1;
+
       if (stockFailureIndex !== -1) {
-        // Atomic rollback: Delete the placed order and revert any stock deductions that succeeded in a single batch
+        // Atomic rollback: Delete the placed order, revert stock deductions, and revert coupon increment if applied
         const rollbackStatements: D1PreparedStatement[] = [
           db.prepare('DELETE FROM orders WHERE id = ?').bind(orderId),
         ];
@@ -4885,12 +5084,38 @@ export async function insertOrder(
             );
           }
         }
+        if (couponRedemptionStmt && couponChanges >= 1 && finalCouponCode) {
+          rollbackStatements.push(
+            db
+              .prepare('UPDATE coupons SET used_count = MAX(0, COALESCE(used_count, 0) - 1) WHERE UPPER(code) = ?')
+              .bind(finalCouponCode)
+          );
+        }
         await db.batch(rollbackStatements).catch((rbErr) => {
           console.error('Rollback batch error:', rbErr);
         });
         const failedProdId = aggregatedEntries[stockFailureIndex][0];
         const failedProduct = productMap.get(failedProdId);
         throw new Error(`Insufficient stock for "${failedProduct?.title || failedProdId}". Stock was claimed by a concurrent order.`);
+      }
+
+      if (couponRedemptionStmt && couponChanges < 1 && finalCouponCode) {
+        // Concurrent request claimed the final coupon slot; rollback order and all stock deductions atomically
+        const rollbackStatements: D1PreparedStatement[] = [
+          db.prepare('DELETE FROM orders WHERE id = ?').bind(orderId),
+        ];
+        for (let i = 0; i < aggregatedEntries.length; i++) {
+          const [prodId, qty] = aggregatedEntries[i];
+          rollbackStatements.push(
+            db
+              .prepare('UPDATE products SET stock = stock + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+              .bind(qty, prodId)
+          );
+        }
+        await db.batch(rollbackStatements).catch((rbErr) => {
+          console.error('Coupon rollback batch error:', rbErr);
+        });
+        throw new Error(`Promo code "${finalCouponCode}" has reached its maximum usage limit.`);
       }
 
       batchSuccess = true;
@@ -5132,9 +5357,27 @@ export async function updateOrderInD1(
     id
   );
 
-  // 6. Execute atomic batch update (stock delta updates + order updates)
-  if (stockStatements.length > 0) {
-    const batchStatements = [...stockStatements, orderUpdateStmt];
+  // 6. Execute atomic batch update (stock delta updates + coupon slot release/reclaim + order updates)
+  const extraCouponStatements: D1PreparedStatement[] = [];
+  if (existing.couponCode && ((!wasCancelled && isNowCancelled) || (wasCancelled && !isNowCancelled))) {
+    const cleanCode = existing.couponCode.trim().toUpperCase();
+    const couponCols = await ensureCouponTableSchema(db);
+    if (cleanCode && couponCols.has('used_count')) {
+      if (!wasCancelled && isNowCancelled) {
+        extraCouponStatements.push(
+          db.prepare('UPDATE coupons SET used_count = MAX(0, COALESCE(used_count, 0) - 1) WHERE UPPER(code) = ?').bind(cleanCode)
+        );
+      } else if (wasCancelled && !isNowCancelled) {
+        extraCouponStatements.push(
+          db.prepare('UPDATE coupons SET used_count = COALESCE(used_count, 0) + 1 WHERE UPPER(code) = ?').bind(cleanCode)
+        );
+      }
+    }
+  }
+
+  const allMutationStatements = [...stockStatements, ...extraCouponStatements];
+  if (allMutationStatements.length > 0) {
+    const batchStatements = [...allMutationStatements, orderUpdateStmt];
     try {
       const batchResults = typeof db.batch === 'function'
         ? await db.batch(batchStatements)
@@ -5181,8 +5424,9 @@ export async function deleteOrderFromD1(db: D1Database, id: string): Promise<boo
 
   const deleteStmt = db.prepare('DELETE FROM orders WHERE id = ? OR order_number = ?').bind(id, id);
 
-  // If order was not cancelled or delivered, restore stock atomically in the SAME batch with deletion
+  // If order was not cancelled or delivered, restore stock & coupon slot atomically in the SAME batch with deletion
   if (existing.shippingStatus !== 'Cancelled' && existing.shippingStatus !== 'Delivered') {
+    const restoreStmts: D1PreparedStatement[] = [];
     if (Array.isArray(existing.items)) {
       const restoreQtyMap = new Map<string, number>();
       for (const it of existing.items) {
@@ -5193,23 +5437,35 @@ export async function deleteOrderFromD1(db: D1Database, id: string): Promise<boo
         }
       }
 
-      const restoreStmts = Array.from(restoreQtyMap.entries()).map(([pid, qty]) =>
-        db
-          .prepare('UPDATE products SET stock = stock + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-          .bind(qty, pid)
-      );
-
-      if (restoreStmts.length > 0) {
-        const batchResults = typeof db.batch === 'function'
-          ? await db.batch([...restoreStmts, deleteStmt])
-          : await Promise.all([...restoreStmts, deleteStmt].map((s) => s.run()));
-        const failed = batchResults.find((r: any) => !r || r.success === false);
-        if (failed) {
-          console.error('Failed to atomically restore stock and delete order:', failed.error);
-          throw new Error('Failed to delete order.');
-        }
-        return true;
+      for (const [pid, qty] of restoreQtyMap.entries()) {
+        restoreStmts.push(
+          db
+            .prepare('UPDATE products SET stock = stock + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+            .bind(qty, pid)
+        );
       }
+    }
+
+    if (existing.couponCode) {
+      const cleanCode = existing.couponCode.trim().toUpperCase();
+      const couponCols = await ensureCouponTableSchema(db);
+      if (cleanCode && couponCols.has('used_count')) {
+        restoreStmts.push(
+          db.prepare('UPDATE coupons SET used_count = MAX(0, COALESCE(used_count, 0) - 1) WHERE UPPER(code) = ?').bind(cleanCode)
+        );
+      }
+    }
+
+    if (restoreStmts.length > 0) {
+      const batchResults = typeof db.batch === 'function'
+        ? await db.batch([...restoreStmts, deleteStmt])
+        : await Promise.all([...restoreStmts, deleteStmt].map((s) => s.run()));
+      const failed = batchResults.find((r: any) => !r || r.success === false);
+      if (failed) {
+        console.error('Failed to atomically restore stock and delete order:', failed.error);
+        throw new Error('Failed to delete order.');
+      }
+      return true;
     }
   }
 

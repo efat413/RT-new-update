@@ -1523,14 +1523,26 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (coupons.some((c) => c.code.toUpperCase() === cleanCode)) {
       return { success: false, message: `Voucher code "${cleanCode}" already exists.` };
     }
+    const normalizedMaxUses =
+      newCoupon.maxUses != null && Number.isFinite(Number(newCoupon.maxUses)) && Number(newCoupon.maxUses) >= 1
+        ? Math.floor(Number(newCoupon.maxUses))
+        : null;
     const sanitizedCoupon: Coupon = {
       ...newCoupon,
       code: cleanCode,
       discountValue: Number(newCoupon.discountValue) || 0,
       minSpend: newCoupon.minSpend ? Number(newCoupon.minSpend) : undefined,
+      maxUses: normalizedMaxUses,
+      usedCount: 0,
+      onePerCustomer: Boolean(newCoupon.onePerCustomer),
     };
     setCoupons((prev) => [sanitizedCoupon, ...prev]);
-    couponsApi.create(sanitizedCoupon).catch(console.error);
+    couponsApi
+      .create(sanitizedCoupon)
+      .then((saved) => {
+        setCoupons((prev) => prev.map((c) => (c.code.toUpperCase() === saved.code.toUpperCase() ? saved : c)));
+      })
+      .catch(console.error);
     showNotification('success', 'Voucher Created', `Voucher "${cleanCode}" has been added.`);
     return { success: true, message: 'Voucher created successfully.' };
   }, [coupons, setCoupons, showNotification]);
@@ -1545,18 +1557,36 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       prev.map((c) => {
         if (c.code.toUpperCase() === targetCode) {
           const newCode = updated.code ? updated.code.trim().toUpperCase() : c.code;
+          const nextMaxUses =
+            updated.maxUses !== undefined
+              ? (updated.maxUses != null && Number.isFinite(Number(updated.maxUses)) && Number(updated.maxUses) >= 1
+                  ? Math.floor(Number(updated.maxUses))
+                  : null)
+              : (c.maxUses ?? null);
+          const nextUsedCount =
+            updated.usedCount !== undefined && Number.isFinite(Number(updated.usedCount)) && Number(updated.usedCount) >= 0
+              ? Math.floor(Number(updated.usedCount))
+              : (c.usedCount ?? 0);
           return {
             ...c,
             ...updated,
             code: newCode,
             discountValue: updated.discountValue !== undefined ? Number(updated.discountValue) : c.discountValue,
             minSpend: updated.minSpend !== undefined ? (updated.minSpend ? Number(updated.minSpend) : undefined) : c.minSpend,
+            maxUses: nextMaxUses,
+            usedCount: nextUsedCount,
+            onePerCustomer: updated.onePerCustomer !== undefined ? Boolean(updated.onePerCustomer) : Boolean(c.onePerCustomer),
           };
         }
         return c;
       })
     );
-    couponsApi.update(targetCode, updated).catch(console.error);
+    couponsApi
+      .update(targetCode, updated)
+      .then((saved) => {
+        setCoupons((prev) => prev.map((c) => (c.code.toUpperCase() === saved.code.toUpperCase() ? saved : c)));
+      })
+      .catch(console.error);
     showNotification('success', 'Voucher Updated', `Voucher "${targetCode}" settings saved.`);
     return { success: true, message: 'Voucher updated successfully.' };
   }, [coupons, setCoupons, showNotification]);

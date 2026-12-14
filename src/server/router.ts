@@ -4876,11 +4876,25 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
       try {
         const couponData = body?.coupon || body;
-        const code = String(couponData?.code || '').trim();
+        const code = String(couponData?.code || '').trim().toUpperCase();
         if (!code) {
           return jsonResponse({ success: false, error: 'Coupon code is required.' }, 400);
         }
-        const created = await insertCoupon(env.DB, couponData);
+        let maxUses: number | null = null;
+        if (couponData?.maxUses !== undefined && couponData?.maxUses !== null && couponData?.maxUses !== '') {
+          const parsedMax = Number(couponData.maxUses);
+          if (!Number.isFinite(parsedMax) || !Number.isInteger(parsedMax) || parsedMax < 1) {
+            return jsonResponse({ success: false, error: 'Maximum usage limit must be a positive whole number.' }, 400);
+          }
+          maxUses = parsedMax;
+        }
+        const created = await insertCoupon(env.DB, {
+          ...couponData,
+          code,
+          maxUses,
+          usedCount: 0,
+          onePerCustomer: Boolean(couponData?.onePerCustomer),
+        });
         return jsonResponse({ success: true, coupon: created }, 201);
       } catch (err: any) {
         console.error('Error creating coupon:', err);
@@ -4903,7 +4917,26 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       if (jsonErr) return jsonErr;
 
       try {
-        const updates = body?.updates || body?.coupon || body;
+        const rawUpdates = body?.updates || body?.coupon || body;
+        const updates: Record<string, any> = { ...rawUpdates };
+        if (updates.maxUses !== undefined) {
+          if (updates.maxUses === null || updates.maxUses === '') {
+            updates.maxUses = null;
+          } else {
+            const parsedMax = Number(updates.maxUses);
+            if (!Number.isFinite(parsedMax) || !Number.isInteger(parsedMax) || parsedMax < 1) {
+              return jsonResponse({ success: false, error: 'Maximum usage limit must be a positive whole number.' }, 400);
+            }
+            updates.maxUses = parsedMax;
+          }
+        }
+        if (updates.usedCount !== undefined) {
+          const parsedUsed = Number(updates.usedCount);
+          if (!Number.isFinite(parsedUsed) || !Number.isInteger(parsedUsed) || parsedUsed < 0) {
+            return jsonResponse({ success: false, error: 'Used count must be a non-negative integer.' }, 400);
+          }
+          updates.usedCount = parsedUsed;
+        }
         const updated = await updateCouponInD1(env.DB, code, updates);
         return jsonResponse({ success: true, coupon: updated });
       } catch (err: any) {
@@ -6829,6 +6862,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         'sold out during checkout',
         'does not exist',
         'already exists',
+        'maximum usage limit',
+        'already used promo code',
       ].some((pattern) => errMsg.includes(pattern));
 
       const hasSqlOrDbLeak = /sqlite|syntax error|d1_error|table |column |foreign key|prepare|bind|database/i.test(errMsg);

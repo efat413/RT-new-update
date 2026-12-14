@@ -201,6 +201,9 @@ export interface CouponRow {
   min_spend: number | null;
   description: string | null;
   is_active: number;
+  max_uses?: number | null;
+  used_count?: number | null;
+  one_per_customer?: number | null;
   created_at: string;
 }
 

@@ -143,8 +143,14 @@ export const CheckoutSection: React.FC = () => {
     instructions: settings.dbblBank?.instructions || 'Send money or transfer via Dutch-Bangla Bank / NexusPay app or internet banking. Copy our Account Number, complete transfer, and paste the Transaction ID (TrxID) below.',
   };
 
-  // Only expose optional checkout features when the admin has configured them.
-  const hasActivePromoCodes = Array.isArray(coupons) && coupons.some((coupon) => coupon.isActive);
+  // Only expose optional checkout features when the admin has configured active coupons with remaining uses.
+  const hasActivePromoCodes =
+    Array.isArray(coupons) &&
+    coupons.some(
+      (coupon) =>
+        coupon.isActive &&
+        (coupon.maxUses == null || coupon.maxUses <= 0 || (coupon.usedCount ?? 0) < coupon.maxUses)
+    );
   const hasDbblPaymentDetails = Boolean(dbblBank.accountNumber.trim() || dbblBank.qrCodeUrl.trim());
 
   const handleCopyAccountNumber = () => {
@@ -320,6 +326,11 @@ export const CheckoutSection: React.FC = () => {
         msg = 'We are currently unable to process your order due to a temporary network issue. Please try again later or contact our support team.';
       } else if (/sqlite|syntax error|d1|table |column |foreign key|prepare|bind|database disk|file not found|\/app\/|\/src\/|\.ts:\d+|\.js:\d+|admin_secret|token|credential|api[_-]?key/i.test(msg)) {
         msg = 'Unable to place the order right now. Please try again.';
+      }
+      if (/maximum usage limit|already used promo code/i.test(msg)) {
+        setAppliedCoupon(null);
+        setDiscountAmount(0);
+        setPromoFeedback({ type: 'error', text: msg });
       }
       setErrorMessage(msg);
     }

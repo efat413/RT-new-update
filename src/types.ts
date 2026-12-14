@@ -186,6 +186,9 @@ export interface Coupon {
   minSpend?: number;
   description: string;
   isActive: boolean;
+  maxUses?: number | null;
+  usedCount?: number;
+  onePerCustomer?: boolean;
 }
 
 export interface OrderItem {

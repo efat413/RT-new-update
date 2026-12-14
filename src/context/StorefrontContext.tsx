@@ -786,6 +786,13 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!coupon) {
       return { success: false, discountAmount: 0, message: `Promo code "${cleanCode}" is invalid or expired.` };
     }
+    if (coupon.maxUses != null && coupon.maxUses > 0 && (coupon.usedCount ?? 0) >= coupon.maxUses) {
+      return {
+        success: false,
+        discountAmount: 0,
+        message: `Promo code "${coupon.code}" has reached its maximum usage limit.`,
+      };
+    }
     if (coupon.minSpend && subtotal < coupon.minSpend) {
       return {
         success: false,
@@ -1482,6 +1489,16 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const canonicalOrder: Order = res.order || newOrder;
     setOrders((prev) => [canonicalOrder, ...prev.filter((o) => o.id !== canonicalOrder.id)]);
+    if (canonicalOrder.couponCode) {
+      const redeemedCode = canonicalOrder.couponCode.trim().toUpperCase();
+      setCoupons((prev) =>
+        prev.map((c) =>
+          c.code.toUpperCase() === redeemedCode
+            ? { ...c, usedCount: (c.usedCount ?? 0) + 1 }
+            : c
+        )
+      );
+    }
     clearCart();
 
     const orderedProductIds = canonicalOrder.items.map((it) => it.product.id);
