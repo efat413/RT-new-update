@@ -155,12 +155,15 @@ export function injectD1Config({
       targetId !== PLACEHOLDER_D1_ID;
 
     if (!hasBoth) {
+      const missingVars = [];
+      if (!targetName || targetName === PLACEHOLDER_D1_NAME) missingVars.push('D1_DATABASE_NAME');
+      if (!targetId || targetId === PLACEHOLDER_D1_ID) missingVars.push('D1_DATABASE_ID');
       const isCloudflareCI = Boolean(
         env.WORKERS_CI || env.WORKERS_CI_BRANCH || env.WORKERS_CI_BUILD_UUID || env.CF_PAGES
       );
       if (isCloudflareCI) {
         throw new Error(
-          'Missing D1_DATABASE_NAME or D1_DATABASE_ID in Cloudflare Build variables. Note: Worker runtime "Variables and Secrets" are NOT available during build/deploy. Add D1_DATABASE_NAME and D1_DATABASE_ID under Cloudflare Dashboard -> Workers & Pages -> Settings -> Build -> Variables and secrets.'
+          `Missing build variable(s): ${missingVars.join(', ')}. Note: GitHub Secrets and Worker runtime "Variables and Secrets" are NOT passed to Cloudflare Workers Builds. Add ${missingVars.join(' and ')} under Cloudflare Dashboard -> Workers & Pages -> rongdhonutrade -> Settings -> Build -> Variables and secrets.`
         );
       }
       return { skipped: true, changed: false };
