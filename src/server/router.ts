@@ -37,6 +37,7 @@ import {
   // Media Assets
   saveMediaAssetInD1,
   getMediaAssetFromD1,
+  findBestExistingMediaKeyInD1,
   mediaAssetExistsInD1,
   // Coupons
   getAllCoupons,
@@ -1446,7 +1447,7 @@ export function maskCourierWebhooks(webhooks: any[]): any[] {
 /**
  * Masks internal secrets in settings for authorized admin responses
  */
-function maskSettings(
+export function maskSettings(
   settings: StoreSettings,
   isAuthenticatedAdmin: boolean,
   canViewCourierCredentials: boolean = false,
@@ -1983,6 +1984,40 @@ export function generateOrdersCsv(orders: Order[], options?: CsvOrderExportOptio
 
   // Prepend UTF-8 BOM (\uFEFF) for native Excel UTF-8 decoding (Bangla font support)
   return '\uFEFF' + rows.join('\r\n');
+}
+
+function getEdgeCache(): any | null {
+  try {
+    if (typeof caches !== 'undefined' && (caches as any).default) {
+      return (caches as any).default;
+    }
+  } catch {}
+  return null;
+}
+
+function scheduleBackground(ctx: any, promise: Promise<any>): void {
+  try {
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(promise.catch(() => {}));
+    }
+  } catch {}
+}
+
+async function invalidateEdgeHomepageCache(request: Request, ctx?: any): Promise<void> {
+  const edgeCache = getEdgeCache();
+  if (!edgeCache) return;
+  try {
+    const origin = new URL(request.url).origin;
+    const work = Promise.all([
+      edgeCache.delete(new Request(`${origin}/api/store/homepage`, { method: 'GET' })).catch(() => false),
+      edgeCache.delete(new Request(`${origin}/`, { method: 'GET' })).catch(() => false),
+    ]);
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(work);
+    } else {
+      await work;
+    }
+  } catch {}
 }
 
 /**
@@ -3199,6 +3234,26 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
   // 0. OPTIMIZED PUBLIC HOMEPAGE CONSOLIDATED ROUTE
   // ==========================================
   if (path === '/api/store/homepage' && (method === 'GET' || method === 'HEAD')) {
+    const edgeCache = getEdgeCache();
+    const edgeCacheKey = new Request(`${url.origin}/api/store/homepage`, { method: 'GET' });
+    if (edgeCache && method === 'GET') {
+      try {
+        const cachedResp = await edgeCache.match(edgeCacheKey);
+        if (cachedResp) {
+          const outHeaders = new Headers(cachedResp.headers);
+          for (const [hk, hv] of Object.entries(getCorsHeaders(request, env))) {
+            outHeaders.set(hk, hv);
+          }
+          outHeaders.set('Vary', 'Origin, Accept-Encoding');
+          outHeaders.set('X-Edge-Cache', 'HIT');
+          return new Response(cachedResp.body, {
+            status: cachedResp.status,
+            headers: outHeaders,
+          });
+        }
+      } catch {}
+    }
+
     try {
       // Single-batch fetch of store settings, categories, and sliders
       const { settings: rawSettings, categories, sliders } = await getHomepageMetadata(env.DB);
@@ -3257,16 +3312,30 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       const safeFeaturedProducts = homepageData.featuredProducts.map(toHomepageCardProduct);
       const safeUniqueProducts = homepageData.uniqueProducts.map(toHomepageCardProduct);
 
+      const payloadObj = {
+        success: true,
+        settings: safeSettings,
+        categories,
+        slides: activeSliders,
+        categoryProducts: safeCategoryProducts,
+        featuredProducts: safeFeaturedProducts,
+        products: safeUniqueProducts,
+      };
+      const payloadJson = JSON.stringify(payloadObj);
+
+      if (edgeCache && method === 'GET') {
+        const cacheCopy = new Response(payloadJson, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=30',
+          },
+        });
+        scheduleBackground(ctx, edgeCache.put(edgeCacheKey, cacheCopy));
+      }
+
       return jsonResponse(
-        {
-          success: true,
-          settings: safeSettings,
-          categories,
-          slides: activeSliders,
-          categoryProducts: safeCategoryProducts,
-          featuredProducts: safeFeaturedProducts,
-          products: safeUniqueProducts,
-        },
+        payloadObj,
         200,
         {
           'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=30',
@@ -3479,6 +3548,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         }
 
         const created = await insertProduct(env.DB, productData);
+        await invalidateEdgeHomepageCache(request, ctx);
         const isSuperAdmin = auth!.role === 'super_admin';
         const canViewBuyingPrice = isSuperAdmin || hasPermission(auth!, 'product.view_buying_price') || hasPermission(auth!, 'product.buying_price');
         const canViewProfit = isSuperAdmin || hasPermission(auth!, 'product.view_profit') || hasPermission(auth!, 'report.profit');
@@ -3521,6 +3591,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
           : (body?.sortOrder !== undefined ? Number(body.sortOrder) : undefined);
 
         const updated = await setProductFeaturedInD1(env.DB, prodId, isFeatured, featuredSortOrder);
+        await invalidateEdgeHomepageCache(request, ctx);
         const isSuperAdmin = auth!.role === 'super_admin';
         const canViewBuyingPrice = isSuperAdmin || hasPermission(auth!, 'product.view_buying_price') || hasPermission(auth!, 'product.buying_price');
         const canViewProfit = isSuperAdmin || hasPermission(auth!, 'product.view_profit') || hasPermission(auth!, 'report.profit');
@@ -3652,6 +3723,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         }
 
         const updated = await updateProductInD1(env.DB, prodId, updates);
+        await invalidateEdgeHomepageCache(request, ctx);
         const isSuperAdmin = auth!.role === 'super_admin';
         const canViewBuyingPrice = isSuperAdmin || hasPermission(auth!, 'product.view_buying_price') || hasPermission(auth!, 'product.buying_price');
         const canViewProfit = isSuperAdmin || hasPermission(auth!, 'product.view_profit') || hasPermission(auth!, 'report.profit');
@@ -3677,6 +3749,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
       try {
         await deleteProductFromD1(env.DB, prodId);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse({ success: true, message: `Product "${prodId}" deleted successfully.` });
       } catch (err: any) {
         logServerError({ route: path, method, error: err, action: 'product.delete' });
@@ -3714,6 +3787,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       try {
         const catData = body?.category || body;
         const created = await insertCategory(env.DB, catData);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse({ success: true, category: created }, 201);
       } catch (err: any) {
         console.error('Error creating category:', err);
@@ -3794,6 +3868,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       }
 
       const updatedProducts = await updateCategoryProductsDisplayOrder(env.DB, catId, productOrders);
+      await invalidateEdgeHomepageCache(request, ctx);
       return jsonResponse({ success: true, count: updatedProducts.length, products: updatedProducts });
     } catch (err: any) {
       console.error('Error updating category products sequence:', err);
@@ -3831,6 +3906,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       try {
         const updates = body?.updates || body?.category || body;
         const updated = await updateCategoryInD1(env.DB, catId, updates);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse({ success: true, category: updated });
       } catch (err: any) {
         console.error('Error updating category:', err);
@@ -3849,6 +3925,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
       try {
         await deleteCategoryFromD1(env.DB, catId);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse({ success: true, message: `Category "${catId}" deleted successfully.` });
       } catch (err: any) {
         logServerError({ route: path, method, error: err, action: 'category.delete' });
@@ -3886,6 +3963,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       try {
         const slideData = body?.slide || body;
         const created = await insertSlider(env.DB, slideData);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse({ success: true, slider: created }, 201);
       } catch (err: any) {
         logServerError({ route: path, method, error: err, action: 'slider.create' });
@@ -3911,6 +3989,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
           return jsonResponse({ success: false, error: 'Non-empty array expected for slider ordering.' }, 400);
         }
         const updated = await reorderSlidersInD1(env.DB, items);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse(
           {
             success: true,
@@ -3960,6 +4039,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       try {
         const updates = body?.updates || body?.slide || body;
         const updated = await updateSliderInD1(env.DB, slideId, updates);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse({ success: true, slider: updated });
       } catch (err: any) {
         console.error('Error updating slider:', err);
@@ -3978,6 +4058,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
       try {
         await deleteSliderFromD1(env.DB, slideId);
+        await invalidateEdgeHomepageCache(request, ctx);
         return jsonResponse({ success: true, message: `Slider deleted successfully.` });
       } catch (err: any) {
         logServerError({ route: path, method, error: err, action: 'slider.delete' });
@@ -4060,6 +4141,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
         // Save to Cloudflare D1
         const canonical = await updateStoreSettingsInD1(env.DB, updates);
+        await invalidateEdgeHomepageCache(request, ctx);
 
         const canViewCourier = Boolean(
           auth!.role === 'super_admin' ||
@@ -4102,6 +4184,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       const contentTypeHeader = request.headers.get('Content-Type') || '';
       let fileBuffer: ArrayBuffer | null = null;
       let uploadPurpose = '';
+      const clientVariants: Array<{ width: number; buffer: ArrayBuffer }> = [];
+      const allowedVariantWidths = new Set([240, 360, 480, 720, 1080]);
 
       if (contentTypeHeader.includes('multipart/form-data')) {
         const { buffer: rawUploadBytes, error: bodyErr } = await readRawBodyWithLimit(request, BODY_LIMIT_MEDIA_UPLOAD);
@@ -4127,6 +4211,17 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
           }, 413);
         }
         fileBuffer = await file.arrayBuffer();
+
+        for (const [fieldName, entryVal] of formData.entries()) {
+          const varMatch = fieldName.match(/^variant_w(\d+)$/);
+          if (varMatch && entryVal && typeof entryVal === 'object' && 'arrayBuffer' in entryVal) {
+            const w = parseInt(varMatch[1], 10);
+            const varFile = entryVal as File;
+            if (allowedVariantWidths.has(w) && varFile.size > 0 && varFile.size <= 5 * 1024 * 1024) {
+              clientVariants.push({ width: w, buffer: await varFile.arrayBuffer() });
+            }
+          }
+        }
       } else {
         const { data: body, errorResponse: jsonErr } = await safeParseJson(request, BODY_LIMIT_MEDIA_UPLOAD);
         if (jsonErr) return jsonErr;
@@ -4281,15 +4376,37 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         );
       }
 
+      const baseKeyWithoutExt = key.replace(/\.[^.]+$/, '');
+      const savedVariantWidths = new Set<number>();
+
+      // Persist client-generated WebP variants directly to D1 (works natively in Cloudflare Workers)
+      if (!isOrderUpload && clientVariants.length > 0) {
+        await Promise.all(
+          clientVariants.map(async ({ width, buffer }) => {
+            try {
+              const varVal = validateImageBuffer(buffer);
+              if (varVal.valid && varVal.mime === 'image/webp') {
+                const varKey = `${baseKeyWithoutExt}_w${width}.webp`;
+                const varB64 = uint8ArrayToBase64(new Uint8Array(buffer));
+                await saveMediaAssetInD1(env.DB!, varKey, 'image/webp', varB64, buffer.byteLength);
+                savedVariantWidths.add(width);
+              }
+            } catch (clientVarErr) {
+              console.warn(`[Media Variant] Non-blocking client variant persistence skipped for width ${width}:`, clientVarErr);
+            }
+          })
+        );
+      }
+
       // Pre-generate standard responsive variants (240, 360, 480, 720, 1080) if node/sharp is available
       // Isolate variant generation: Treat responsive WebP variants as non-blocking/optional
       if (typeof process !== 'undefined' && process.versions?.node) {
         try {
           const sharpModule = await import('sharp');
           const sharp = (sharpModule as any).default || sharpModule;
-          const baseKeyWithoutExt = key.replace(/\.[^.]+$/, '');
           const standardWidths = [240, 360, 480, 720, 1080];
           for (const w of standardWidths) {
+            if (savedVariantWidths.has(w)) continue;
             try {
               const webpBuf = await sharp(Buffer.from(fileBuffer))
                 .resize(w, null, { withoutEnlargement: true, fit: 'inside' })
@@ -4350,54 +4467,87 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
       const targetQuality = qualityParam ? parseInt(qualityParam, 10) : 82;
 
       const standardWidths = [240, 360, 480, 720, 1080];
-      const matchedWidth = targetWidth
-        ? (standardWidths.find((sw) => sw >= targetWidth) || 1080)
+      const validWidth = targetWidth && Number.isFinite(targetWidth) && targetWidth > 0 && targetWidth <= 2400 ? targetWidth : null;
+      const matchedWidth = validWidth
+        ? (standardWidths.find((sw) => sw >= validWidth) || 1080)
         : null;
 
-      // 1. Check for pre-generated variant in D1 media storage first:
-      if (targetWidth && targetWidth > 0 && targetWidth <= 2400) {
+      // 0. Check Cloudflare Edge Cache first (sub-5ms PoP hit, zero D1 read)
+      const edgeCache = getEdgeCache();
+      const cacheKeyUrl = new URL(request.url);
+      cacheKeyUrl.search = matchedWidth ? `?w=${matchedWidth}` : '';
+      const edgeCacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
+      if (edgeCache) {
+        try {
+          const cachedMedia = await edgeCache.match(edgeCacheKey);
+          if (cachedMedia) {
+            const outHeaders = new Headers(cachedMedia.headers);
+            for (const [hk, hv] of Object.entries(getCorsHeaders(request, env))) {
+              outHeaders.set(hk, hv);
+            }
+            outHeaders.set('Vary', 'Accept');
+            outHeaders.set('X-Edge-Cache', 'HIT');
+            return new Response(cachedMedia.body, {
+              status: cachedMedia.status,
+              headers: outHeaders,
+            });
+          }
+        } catch {}
+      }
+
+      const buildAndCacheMediaResponse = (buf: Uint8Array, mime: string): Response => {
+        const safeHeaders = getSafeMediaHeaders(mime);
+        const contentLen = String(buf.byteLength);
+        if (edgeCache) {
+          const cacheHeaders = new Headers(safeHeaders);
+          cacheHeaders.delete('Vary'); // Allow edge cache entry to serve all browsers consistently
+          cacheHeaders.set('Content-Length', contentLen);
+          scheduleBackground(ctx, edgeCache.put(edgeCacheKey, new Response(buf, { status: 200, headers: cacheHeaders })));
+        }
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            ...safeHeaders,
+            ...getCorsHeaders(request, env),
+            'Content-Length': contentLen,
+          },
+        });
+      };
+
+      // 1. Single-query variant resolution in D1 media storage (avoids 6x sequential round-trips)
+      if (validWidth) {
         const baseKeyWithoutExt = key.replace(/\.[^.]+$/, '');
         const candidateKeys = Array.from(new Set([
-          `${baseKeyWithoutExt}_w${targetWidth}.webp`,
+          `${baseKeyWithoutExt}_w${validWidth}.webp`,
           ...(matchedWidth ? [`${baseKeyWithoutExt}_w${matchedWidth}.webp`] : []),
           ...standardWidths
             .slice()
-            .sort((a, b) => Math.abs(a - targetWidth) - Math.abs(b - targetWidth))
+            .sort((a, b) => Math.abs(a - validWidth) - Math.abs(b - validWidth))
             .map((w) => `${baseKeyWithoutExt}_w${w}.webp`),
         ]));
 
-        for (const variantKey of candidateKeys) {
-          let variantBuffer: Uint8Array | null = null;
-          if (env.DB) {
-            const varAsset = await getMediaAssetFromD1(env.DB, variantKey);
+        if (env.DB) {
+          const bestExistingKey = await findBestExistingMediaKeyInD1(env.DB, [...candidateKeys, key]);
+          if (bestExistingKey && bestExistingKey !== key) {
+            const varAsset = await getMediaAssetFromD1(env.DB, bestExistingKey);
             if (varAsset) {
-              variantBuffer = base64ToUint8Array(varAsset.dataBase64);
-            }
-          }
-          if (variantBuffer && variantBuffer.byteLength > 0) {
-            // Strictly validate MIME from magic-byte inspection before serving variant
-            const varValidation = validateImageBuffer(variantBuffer);
-            if (varValidation.valid && varValidation.mime) {
-              return new Response(variantBuffer, {
-                status: 200,
-                headers: {
-                  ...getSafeMediaHeaders(varValidation.mime),
-                  ...getCorsHeaders(request, env),
-                  'Content-Length': String(variantBuffer.byteLength),
-                },
-              });
+              const variantBuffer = base64ToUint8Array(varAsset.dataBase64);
+              if (variantBuffer && variantBuffer.byteLength > 0) {
+                const varValidation = validateImageBuffer(variantBuffer);
+                if (varValidation.valid && varValidation.mime) {
+                  return buildAndCacheMediaResponse(variantBuffer, varValidation.mime);
+                }
+              }
             }
           }
         }
       }
 
-      // 2. In production Cloudflare Workers with Image Resizing enabled:
+      // 2. In production Cloudflare Workers with Image Resizing enabled (skipped if CF resizing not enabled on zone):
       const isCloudflareResizeRequest = request.headers.has('cf-image-resizing');
       if (
         !isCloudflareResizeRequest &&
-        targetWidth &&
-        targetWidth > 0 &&
-        targetWidth <= 2400 &&
+        validWidth &&
         (request as any).cf &&
         typeof (globalThis as any).fetch === 'function'
       ) {
@@ -4411,7 +4561,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
             },
             cf: {
               image: {
-                width: matchedWidth || targetWidth,
+                width: matchedWidth || validWidth,
                 quality: Math.min(Math.max(targetQuality, 50), 95),
                 format: 'auto',
                 fit: 'scale-down',
@@ -4426,7 +4576,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
       let rawBuffer: Uint8Array | null = null;
 
-      // Check D1 media_assets table
+      // Check D1 media_assets table for original key
       if (env.DB) {
         const asset = await getMediaAssetFromD1(env.DB, key);
         if (asset) {
@@ -4455,10 +4605,10 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
           },
         });
       }
-      let verifiedContentType = rawValidation.mime;
+      const verifiedContentType = rawValidation.mime;
 
-      // If transformation was requested (?w=360, etc.)
-      if (targetWidth && targetWidth > 0 && targetWidth <= 2400) {
+      // If transformation was requested (?w=360, etc.) and Node/Sharp is available
+      if (validWidth) {
         try {
           if (typeof process !== 'undefined' && process.versions?.node) {
             const sharpModule = await import('sharp');
@@ -4466,8 +4616,8 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
             const accept = request.headers.get('accept') || '';
             const wantsWebp = accept.includes('image/webp') || verifiedContentType !== 'image/gif';
 
-            const effectiveWidth = matchedWidth || targetWidth;
-            let pipeline = sharp(Buffer.from(rawBuffer)).resize(effectiveWidth, null, {
+            const effectiveWidth = matchedWidth || validWidth;
+            const pipeline = sharp(Buffer.from(rawBuffer)).resize(effectiveWidth, null, {
               withoutEnlargement: true,
               fit: 'inside',
             });
@@ -4487,28 +4637,12 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
 
               const transformedValidation = validateImageBuffer(webpBuffer);
               const dynamicMime = transformedValidation.valid && transformedValidation.mime ? transformedValidation.mime : 'image/webp';
-
-              return new Response(webpBuffer, {
-                status: 200,
-                headers: {
-                  ...getSafeMediaHeaders(dynamicMime),
-                  ...getCorsHeaders(request, env),
-                  'Content-Length': String(webpBuffer.byteLength),
-                },
-              });
+              return buildAndCacheMediaResponse(new Uint8Array(webpBuffer), dynamicMime);
             } else {
               const resizedBuffer = await pipeline.toBuffer();
               const transformedValidation = validateImageBuffer(resizedBuffer);
               const dynamicMime = transformedValidation.valid && transformedValidation.mime ? transformedValidation.mime : verifiedContentType;
-
-              return new Response(resizedBuffer, {
-                status: 200,
-                headers: {
-                  ...getSafeMediaHeaders(dynamicMime),
-                  ...getCorsHeaders(request, env),
-                  'Content-Length': String(resizedBuffer.byteLength),
-                },
-              });
+              return buildAndCacheMediaResponse(new Uint8Array(resizedBuffer), dynamicMime);
             }
           }
         } catch (resizeErr) {
@@ -4516,14 +4650,7 @@ export async function handleApiRequest(request: Request, env: Env, ctx?: any): P
         }
       }
 
-      return new Response(rawBuffer.buffer, {
-        status: 200,
-        headers: {
-          ...getSafeMediaHeaders(verifiedContentType),
-          ...getCorsHeaders(request, env),
-          'Content-Length': String(rawBuffer.byteLength),
-        },
-      });
+      return buildAndCacheMediaResponse(rawBuffer, verifiedContentType);
     } catch (err: any) {
       console.error('[Media Retrieval Error]', err);
       return new Response('Error retrieving media asset.', { status: 500, headers: getCorsHeaders(request) });

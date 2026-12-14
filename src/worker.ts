@@ -1,4 +1,4 @@
-import { handleApiRequest, getCorsHeaders } from './server/router';
+import { handleApiRequest, getCorsHeaders, maskSettings } from './server/router';
 import { Env } from './server/types';
 import { getBodySizeLimit } from './server/bodyLimits';
 import {
@@ -7,6 +7,7 @@ import {
   generate404Html,
   injectProductSEOIntoHtml,
   injectCategorySEOIntoHtml,
+  injectHomepageDataIntoHtml,
   DEFAULT_SITE_NAME,
 } from './utils/seo';
 import {
@@ -16,6 +17,9 @@ import {
   getProductById,
   getCategoryById,
   getSitemapData,
+  getHomepageMetadata,
+  getHomepageProducts,
+  sanitizeProductForRole,
 } from './server/db';
 import { INITIAL_CATEGORIES, INITIAL_PRODUCTS } from './data/seedData';
 import { syncAllActiveCourierOrders } from './server/courier';
@@ -455,27 +459,122 @@ export default {
     // 7. Valid React SPA client-side routes: return index.html with HTTP 200 and security headers
     if (isValidSpaRoute(url.pathname)) {
       const isPrivateSpaRoute = url.pathname.startsWith('/admin') || url.pathname === '/account' || url.pathname === '/checkout';
+      const isHomepageRoute = url.pathname === '/' && request.method === 'GET' && !url.search;
       const shellCacheControl = isPrivateSpaRoute
         ? 'no-cache, no-store, must-revalidate'
-        : 'public, max-age=0, must-revalidate';
+        : isHomepageRoute
+          ? 'public, max-age=0, s-maxage=30, stale-while-revalidate=30, must-revalidate'
+          : 'public, max-age=0, must-revalidate';
 
+      let edgeCache: any = null;
+      try {
+        if (isHomepageRoute && typeof caches !== 'undefined' && (caches as any).default) {
+          edgeCache = (caches as any).default;
+          const cachedHomeHtml = await edgeCache.match(new Request(`${url.origin}/`, { method: 'GET' }));
+          if (cachedHomeHtml) {
+            const hitHeaders = new Headers(cachedHomeHtml.headers);
+            hitHeaders.set('X-Edge-Cache', 'HIT');
+            return new Response(cachedHomeHtml.body, {
+              status: cachedHomeHtml.status,
+              headers: hitHeaders,
+            });
+          }
+        }
+      } catch {}
+
+      let htmlShell = '';
       if (env.ASSETS) {
-        const indexRes = await env.ASSETS.fetch(new Request(new URL('/', request.url).toString(), {
-          headers: request.headers,
-        }));
-        if (indexRes.ok) {
-          const html = await indexRes.text();
-          return new Response(html, {
-            status: 200,
-            headers: {
-              'Content-Type': 'text/html; charset=UTF-8',
-              'Cache-Control': shellCacheControl,
-              ...secHeaders,
-            },
+        try {
+          const indexRes = await env.ASSETS.fetch(new Request(new URL('/', request.url).toString(), {
+            headers: request.headers,
+          }));
+          if (indexRes.ok) {
+            htmlShell = await indexRes.text();
+          }
+        } catch {}
+      }
+
+      if (isHomepageRoute && htmlShell && env.DB) {
+        try {
+          const { settings: rawSettings, categories, sliders } = await getHomepageMetadata(env.DB);
+          const safeSettings = maskSettings(rawSettings, false, false);
+          const categoryIds = (categories || []).map((c: any) => c.id);
+          const homepageData = await getHomepageProducts(env.DB, categoryIds, {
+            perCategoryLimit: 6,
+            featuredLimit: 8,
           });
+
+          const toHomepageCardProduct = (raw: any) => {
+            const p = sanitizeProductForRole(raw, { isSuperAdmin: false, canViewBuyingPrice: false, canViewProfit: false });
+            return {
+              id: p.id,
+              title: p.title,
+              name: p.title,
+              slug: p.slug,
+              price: p.price,
+              originalPrice: p.originalPrice,
+              sale_price: p.price,
+              stock: p.stock,
+              stock_status: p.stock > 0 ? 'instock' : 'outofstock',
+              imageUrl: p.imageUrl,
+              main_image: p.imageUrl,
+              images: p.images,
+              categoryId: p.categoryId,
+              category_id: p.categoryId,
+              display_order: (p as any).display_order ?? (p as any).displayOrder ?? 0,
+              displayOrder: (p as any).displayOrder ?? (p as any).display_order ?? 0,
+              featured: Boolean(p.featured),
+              featuredSortOrder: p.featuredSortOrder,
+              rating: p.rating,
+              reviewsCount: p.reviewsCount,
+              colors: p.colors,
+              sizes: p.sizes,
+              status: p.status,
+              createdAt: p.createdAt,
+              updatedAt: p.updatedAt,
+            };
+          };
+
+          const safeCategoryProducts: Record<string, any[]> = {};
+          for (const [catId, prods] of Object.entries(homepageData.categoryProducts)) {
+            safeCategoryProducts[catId] = prods.map(toHomepageCardProduct);
+          }
+
+          const hydratedPayload = {
+            settings: safeSettings,
+            categories,
+            slides: sliders,
+            categoryProducts: safeCategoryProducts,
+            featuredProducts: homepageData.featuredProducts.map(toHomepageCardProduct),
+            products: homepageData.uniqueProducts.map(toHomepageCardProduct),
+          };
+
+          const firstActiveSlide = (sliders || []).find((s: any) => s && s.isActive !== false && s.active !== false) || sliders?.[0];
+          const bannerPreloadUrl = safeSettings?.bannerUrl || firstActiveSlide?.imageUrl || undefined;
+          const hydratedHtml = injectHomepageDataIntoHtml(htmlShell, hydratedPayload, bannerPreloadUrl);
+          const homeHeaders = {
+            'Content-Type': 'text/html; charset=UTF-8',
+            'Cache-Control': shellCacheControl,
+            ...secHeaders,
+          };
+
+          if (edgeCache) {
+            const cacheEntry = new Response(hydratedHtml, { status: 200, headers: homeHeaders });
+            if (ctx && typeof ctx.waitUntil === 'function') {
+              ctx.waitUntil(edgeCache.put(new Request(`${url.origin}/`, { method: 'GET' }), cacheEntry).catch(() => {}));
+            }
+          }
+
+          return new Response(hydratedHtml, {
+            status: 200,
+            headers: homeHeaders,
+          });
+        } catch (ssrErr) {
+          console.warn('[Worker Homepage SSR] Falling back to static shell:', ssrErr);
         }
       }
-      return new Response(getFallbackHtmlTemplate(), {
+
+      return new Response(htmlShell || getFallbackHtmlTemplate(), {
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=UTF-8',

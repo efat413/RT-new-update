@@ -9,6 +9,7 @@ import { CategoryProductCarousel } from './components/CategoryProductCarousel';
 import { FeaturedProductsCarousel } from './components/FeaturedProductsCarousel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CategoryListingView } from './components/CategoryListingView';
+import { ProductDetailView } from './components/ProductDetailView';
 import { formatWhatsAppLink } from './utils/phone';
 import { DEFAULT_SITE_NAME } from './utils/seo';
 import {
@@ -86,10 +87,6 @@ const AdminPanel = lazyWithRetry(
 const ResetPasswordPage = lazyWithRetry(
   () => import('./components/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
   'reset-password'
-);
-const ProductDetailView = lazyWithRetry(
-  () => import('./components/ProductDetailView').then((m) => ({ default: m.ProductDetailView })),
-  'product-detail'
 );
 
 // Code-splitting: Lazy-load global modal and drawer components

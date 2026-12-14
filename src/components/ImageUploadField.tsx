@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Upload, Image as ImageIcon, CheckCircle2, AlertCircle, AlertTriangle, X, RefreshCw } from 'lucide-react';
-import { processImageFile } from '../utils/imageUpload';
+import { processImageFile, optimizeImageForUpload } from '../utils/imageUpload';
 import { uploadApi } from '../services/storeApi';
 import { getResponsiveImageUrl } from '../utils/responsiveImage';
 
@@ -79,12 +79,13 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
     const file = files[0];
     setErrorMessage(null);
     setImageLoadError(false);
+    let uploadCompleted = false;
 
     // Provide instant local image preview immediately upon selection so the user sees their new image with zero delay
     try {
       const reader = new FileReader();
       reader.onload = () => {
-        if (reader.result && typeof reader.result === 'string') {
+        if (!uploadCompleted && reader.result && typeof reader.result === 'string') {
           onChange(reader.result);
         }
       };
@@ -93,18 +94,28 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
 
     try {
       setIsProcessing(true);
-      // Upload directly to Cloudflare Worker upload endpoint (D1 media assets)
-      const uploadRes = await uploadApi.upload(file);
+      const variantWidths = isIcon ? [240] : (targetAspectRatio === 2.5 ? [480, 720] : [360, 720]);
+      const { primary, variants } = await optimizeImageForUpload(file, {
+        maxDimension,
+        quality: 0.84,
+        variantWidths,
+      });
+
+      // Upload optimized WebP + responsive variants directly to D1 media assets
+      const uploadRes = await uploadApi.upload(primary, undefined, variants);
       if (uploadRes.success && uploadRes.url) {
+        uploadCompleted = true;
         onChange(uploadRes.url);
       } else {
         // Safe fallback: compress image with safe dimensions
         const safeDataUrl = await processImageFile(file, Math.min(maxDimension, 600));
+        uploadCompleted = true;
         onChange(safeDataUrl);
       }
     } catch (err: any) {
       try {
         const safeDataUrl = await processImageFile(file, Math.min(maxDimension, 600));
+        uploadCompleted = true;
         onChange(safeDataUrl);
       } catch (fallbackErr: any) {
         setErrorMessage(fallbackErr?.message || 'Could not process selected image.');

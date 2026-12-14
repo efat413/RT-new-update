@@ -5,6 +5,7 @@
  */
 
 import { Product, Category, StoreSettings, ProductReview } from '../types';
+import { getResponsiveImageUrl, getResponsiveSrcSet } from './responsiveImage';
 
 export const SITE_DOMAIN = 'https://rongdhonutrade.com';
 export const DEFAULT_SITE_NAME = 'Rongodhonu Trade';
@@ -1003,9 +1004,17 @@ export function safeJsonLdStringify(data: any): string {
     .replace(/>/g, '\\u003e');
 }
 
+export function safeInlineJsonScriptValue(data: any): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 /**
  * Injects dynamic product SEO tags, canonical URL, OpenGraph, Twitter Cards, Schema.org,
- * and semantic crawler-fallback body HTML into initial HTML response.
+ * responsive image preload, SSR hydration payload, and semantic crawler-fallback body HTML.
  */
 export function injectProductSEOIntoHtml(
   html: string,
@@ -1016,6 +1025,19 @@ export function injectProductSEOIntoHtml(
   const meta = getProductSEOMetadata(product, siteName);
   const schema = generateProductSchema(product, categoryName, siteName);
   const schemaScript = `<script type="application/ld+json" id="schema-product">${safeJsonLdStringify(schema)}</script>`;
+
+  // Strip sensitive cost fields before embedding hydration JSON
+  const safeHydrationProduct = { ...(product as any) };
+  delete safeHydrationProduct.buyingPrice;
+  delete safeHydrationProduct.buying_price;
+  delete safeHydrationProduct.profit;
+  const hydrationScript = `<script id="initial-product-data">window.__INITIAL_PRODUCT__=${safeInlineJsonScriptValue(safeHydrationProduct)};</script>`;
+
+  const preloadImgUrl = meta.ogImage ? getResponsiveImageUrl(meta.ogImage, 720, 85) : '';
+  const preloadSrcSet = meta.ogImage ? getResponsiveSrcSet(meta.ogImage, [480, 720, 1080], 85) : undefined;
+  const preloadImgLink = preloadImgUrl
+    ? `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadImgUrl)}"${preloadSrcSet ? ` imagesrcset="${escapeHtmlAttr(preloadSrcSet)}" imagesizes="(max-width: 768px) 100vw, 50vw"` : ''} fetchpriority="high" />`
+    : '';
 
   let modified = html;
 
@@ -1053,9 +1075,21 @@ export function injectProductSEOIntoHtml(
     modified = modified.replace(/<meta\s+name="twitter:image"\s+content=".*?"\s*\/?>/i, `<meta name="twitter:image" content="${escapeHtmlAttr(meta.ogImage)}" />`);
   }
 
-  // Inject Product Schema right before </head>
-  if (!modified.includes('id="schema-product"')) {
-    modified = modified.replace('</head>', `  ${schemaScript}\n</head>`);
+  // Inject Product Schema, Image Preload, and SSR Hydration right before </head>
+  if (modified.includes('</head>')) {
+    const headAdditions: string[] = [];
+    if (preloadImgLink && !modified.includes('fetchpriority="high"')) {
+      headAdditions.push(preloadImgLink);
+    }
+    if (!modified.includes('id="schema-product"')) {
+      headAdditions.push(schemaScript);
+    }
+    if (!modified.includes('id="initial-product-data"')) {
+      headAdditions.push(hydrationScript);
+    }
+    if (headAdditions.length > 0) {
+      modified = modified.replace('</head>', `  ${headAdditions.join('\n  ')}\n</head>`);
+    }
   }
 
   // Crawler & SEO Fallback HTML:
@@ -1101,6 +1135,44 @@ export function injectProductSEOIntoHtml(
   }
 
   return modified;
+}
+
+/**
+ * Injects SSR homepage store payload and high-priority LCP hero banner preload into index.html
+ * so Google Search visitors see banner and products immediately without an API waterfall.
+ */
+export function injectHomepageDataIntoHtml(
+  html: string,
+  homepageData: {
+    settings?: any;
+    categories?: any[];
+    slides?: any[];
+    categoryProducts?: Record<string, any[]>;
+    featuredProducts?: any[];
+    products?: any[];
+  },
+  bannerImageUrl?: string
+): string {
+  if (!html || !html.includes('</head>')) return html;
+
+  const headAdditions: string[] = [];
+  if (bannerImageUrl) {
+    const preloadBannerUrl = getResponsiveImageUrl(bannerImageUrl, 1080, 85);
+    const bannerSrcSet = getResponsiveSrcSet(bannerImageUrl, [480, 720, 1080], 85);
+    if (preloadBannerUrl) {
+      headAdditions.push(
+        `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadBannerUrl)}"${bannerSrcSet ? ` imagesrcset="${escapeHtmlAttr(bannerSrcSet)}" imagesizes="100vw"` : ''} fetchpriority="high" />`
+      );
+    }
+  }
+  if (!html.includes('id="initial-homepage-data"')) {
+    headAdditions.push(
+      `<script id="initial-homepage-data">window.__INITIAL_HOMEPAGE__=${safeInlineJsonScriptValue(homepageData)};</script>`
+    );
+  }
+
+  if (headAdditions.length === 0) return html;
+  return html.replace('</head>', `  ${headAdditions.join('\n  ')}\n</head>`);
 }
 
 /**

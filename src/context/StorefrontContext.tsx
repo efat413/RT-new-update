@@ -198,12 +198,49 @@ export interface StorefrontContextType {
 
 export const StorefrontContext = createContext<StorefrontContextType | undefined>(undefined);
 
+function getInitialSsrHomepage(): {
+  settings?: StoreSettings;
+  categories?: Category[];
+  slides?: CarouselSlide[];
+  categoryProducts?: Record<string, Product[]>;
+  featuredProducts?: Product[];
+  products?: Product[];
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const data = (window as any).__INITIAL_HOMEPAGE__;
+    if (data && typeof data === 'object' && (Array.isArray(data.categories) || Array.isArray(data.products))) {
+      return data;
+    }
+  } catch {}
+  return null;
+}
+
+function getInitialSsrProduct(): Product | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const prod = (window as any).__INITIAL_PRODUCT__;
+    if (prod && typeof prod === 'object' && prod.id) {
+      return prod as Product;
+    }
+  } catch {}
+  return null;
+}
+
 export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
   const { clearCart } = useCart();
 
+  const initialSsrHomepageRef = useRef(getInitialSsrHomepage());
+  const initialSsrProductRef = useRef(getInitialSsrProduct());
+  const ssrHomepage = initialSsrHomepageRef.current;
+  const ssrProduct = initialSsrProductRef.current;
+
   // Settings State
   const [settings, setSettings] = useState<StoreSettings>(() => {
+    if (ssrHomepage?.settings) {
+      return { ...DEFAULT_STORE_SETTINGS, ...ssrHomepage.settings };
+    }
     try {
       let saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
       if (!saved) {
@@ -269,8 +306,36 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<Product[]>(() => {
+    if (ssrHomepage) {
+      const map = new Map<string, Product>();
+      if (Array.isArray(ssrHomepage.products)) {
+        for (const p of ssrHomepage.products) {
+          if (p?.id) map.set(p.id, p);
+        }
+      }
+      if (Array.isArray(ssrHomepage.featuredProducts)) {
+        for (const p of ssrHomepage.featuredProducts) {
+          if (p?.id && !map.has(p.id)) map.set(p.id, p);
+        }
+      }
+      if (ssrHomepage.categoryProducts && typeof ssrHomepage.categoryProducts === 'object') {
+        for (const prods of Object.values(ssrHomepage.categoryProducts)) {
+          if (Array.isArray(prods)) {
+            for (const p of prods) {
+              if (p?.id && !map.has(p.id)) map.set(p.id, p);
+            }
+          }
+        }
+      }
+      return Array.from(map.values());
+    }
+    return [];
+  });
   const [categories, setCategories] = useState<Category[]>(() => {
+    if (Array.isArray(ssrHomepage?.categories) && ssrHomepage.categories.length > 0) {
+      return ssrHomepage.categories;
+    }
     try {
       const saved = localStorage.getItem('rongdhonu_cached_categories');
       if (saved) {
@@ -281,6 +346,9 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return [];
   });
   const [slides, setSlides] = useState<CarouselSlide[]>(() => {
+    if (Array.isArray(ssrHomepage?.slides) && ssrHomepage.slides.length > 0) {
+      return ssrHomepage.slides;
+    }
     try {
       const saved = localStorage.getItem('rongdhonu_cached_slides');
       if (saved) {
@@ -290,8 +358,14 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {}
     return [];
   });
-  const [featuredProducts, setFeaturedProducts] = useState<Product[]>([]);
-  const [homepageCategoryProducts, setHomepageCategoryProducts] = useState<Record<string, Product[]>>({});
+  const [featuredProducts, setFeaturedProducts] = useState<Product[]>(() => {
+    return Array.isArray(ssrHomepage?.featuredProducts) ? ssrHomepage.featuredProducts : [];
+  });
+  const [homepageCategoryProducts, setHomepageCategoryProducts] = useState<Record<string, Product[]>>(() => {
+    return ssrHomepage?.categoryProducts && typeof ssrHomepage.categoryProducts === 'object'
+      ? ssrHomepage.categoryProducts
+      : {};
+  });
   const [categoryListingProducts, setCategoryListingProducts] = useState<Product[]>([]);
   const [categoryPage, setCategoryPage] = useState<number>(1);
   const [categoryTotalPages, setCategoryTotalPages] = useState<number>(1);
@@ -310,7 +384,7 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setCategoryPage((prev) => (prev === 1 ? prev : 1));
   }, []);
 
-  const [isStoreInitializing, setIsStoreInitializing] = useState<boolean>(true);
+  const [isStoreInitializing, setIsStoreInitializing] = useState<boolean>(() => !ssrHomepage);
   const [isStoreError, setIsStoreError] = useState<boolean>(false);
 
   // Orders State (customer's local/recent orders list for tracking & account)
@@ -382,9 +456,10 @@ export const StorefrontProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {}
   }, []);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
-  const [singleProduct, setSingleProduct] = useState<Product | null>(null);
+  const [singleProduct, setSingleProduct] = useState<Product | null>(() => ssrProduct);
   const [isProductLoading, setIsProductLoading] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    if (ssrProduct) return false;
     return window.location.pathname.startsWith('/product/');
   });
   const [productNotFound, setProductNotFound] = useState<boolean>(false);

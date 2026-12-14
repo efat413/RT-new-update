@@ -2804,6 +2804,35 @@ export async function getMediaAssetFromD1(
   }
 }
 
+/**
+ * Resolves the highest-priority existing media key among ordered candidates in a single
+ * metadata-only D1 query (returns null if none exist or if DB mock lacks .all()).
+ */
+export async function findBestExistingMediaKeyInD1(
+  db: D1Database,
+  orderedCandidateKeys: string[]
+): Promise<string | null> {
+  if (!db) return null;
+  const uniqueKeys = Array.from(
+    new Set(orderedCandidateKeys.map((k) => (k || '').trim()).filter(Boolean))
+  );
+  if (uniqueKeys.length === 0) return null;
+  try {
+    const placeholders = uniqueKeys.map(() => '?').join(', ');
+    const stmt = db.prepare(`SELECT id FROM media_assets WHERE id IN (${placeholders})`).bind(...uniqueKeys);
+    if (typeof (stmt as any).all !== 'function') return null;
+    const res = await (stmt as any).all();
+    const rows = Array.isArray(res?.results) ? res.results : [];
+    const existingIds = new Set<string>(rows.map((r: any) => String(r?.id || '')));
+    for (const key of uniqueKeys) {
+      if (existingIds.has(key)) return key;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function mediaAssetExistsInD1(
   db: D1Database,
   id: string

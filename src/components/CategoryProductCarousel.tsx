@@ -44,7 +44,7 @@ const CategoryProductCarouselComponent: React.FC<CategoryProductCarouselProps> =
       },
       {
         root: null,
-        rootMargin: '350px 0px',
+        rootMargin: '700px 0px',
         threshold: 0,
       }
     );

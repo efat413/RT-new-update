@@ -168,7 +168,7 @@ export const FeaturedProductsCarousel: React.FC<FeaturedProductsCarouselProps> =
         >
           {visibleProducts.map((product, idx) => (
             <div key={`${product.id}-${idx}`} className="w-full">
-              <ProductCard product={product} priority={idx === 0} />
+              <ProductCard product={product} priority={idx < visibleCount} />
             </div>
           ))}
         </div>

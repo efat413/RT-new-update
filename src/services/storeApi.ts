@@ -968,12 +968,21 @@ export const usersApi = {
 export const uploadApi = {
   async upload(
     file: File,
-    purpose?: string
+    purpose?: string,
+    variants?: Record<number, File>
   ): Promise<{ success: boolean; url?: string; key?: string; error?: string }> {
     const formData = new FormData();
     formData.append('file', file);
     if (purpose) {
       formData.append('purpose', purpose);
+    }
+    if (variants) {
+      for (const [widthKey, varFile] of Object.entries(variants)) {
+        const w = Number(widthKey);
+        if (Number.isFinite(w) && w > 0 && varFile) {
+          formData.append(`variant_w${w}`, varFile);
+        }
+      }
     }
 
     try {

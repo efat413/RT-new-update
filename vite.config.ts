@@ -5814,6 +5814,9 @@ function localApiDevPlugin(): Plugin {
               let fileBuffer = fullBuffer;
               let uploadPurpose = '';
 
+              const clientVariants: Array<{ width: number; buffer: Buffer }> = [];
+              const allowedVariantWidths = new Set([240, 360, 480, 720, 1080]);
+
               if (contentType.includes('application/json')) {
                 let parsed: any;
                 try {
@@ -5840,26 +5843,49 @@ function localApiDevPlugin(): Plugin {
                   return res.end(JSON.stringify({ success: false, error: 'Invalid data URL format' }));
                 }
               } else if (contentType.includes('multipart/form-data')) {
-                const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
-                const boundary = boundaryMatch ? (boundaryMatch[1] || boundaryMatch[2]) : null;
-                if (boundary) {
-                  const boundaryBuf = Buffer.from(`--${boundary}`);
-                  const headerEndBuf = Buffer.from('\r\n\r\n');
-                  const headerIdx = fullBuffer.indexOf(headerEndBuf);
-                  if (headerIdx !== -1) {
-                    const endIdx = fullBuffer.lastIndexOf(boundaryBuf);
-                    if (endIdx > headerIdx + 4) {
-                      fileBuffer = fullBuffer.subarray(headerIdx + 4, endIdx - 2);
-                    } else {
-                      fileBuffer = fullBuffer.subarray(headerIdx + 4);
+                let parsedMultipart = false;
+                try {
+                  const syntheticReq = new Response(fullBuffer, { headers: { 'Content-Type': contentType } });
+                  const formData = await syntheticReq.formData();
+                  const fileEntry = formData.get('file') as File | null;
+                  uploadPurpose = String(formData.get('purpose') || '').trim().toLowerCase();
+                  if (fileEntry && typeof fileEntry === 'object' && 'arrayBuffer' in fileEntry) {
+                    fileBuffer = Buffer.from(await fileEntry.arrayBuffer());
+                    parsedMultipart = true;
+                  }
+                  for (const [fieldName, entryVal] of formData.entries()) {
+                    const varMatch = fieldName.match(/^variant_w(\d+)$/);
+                    if (varMatch && entryVal && typeof entryVal === 'object' && 'arrayBuffer' in entryVal) {
+                      const w = parseInt(varMatch[1], 10);
+                      const varFile = entryVal as File;
+                      if (allowedVariantWidths.has(w) && varFile.size > 0 && varFile.size <= 5 * 1024 * 1024) {
+                        clientVariants.push({ width: w, buffer: Buffer.from(await varFile.arrayBuffer()) });
+                      }
                     }
                   }
-                  // Check for purpose in raw form-data if present
-                  const rawString = fullBuffer.toString('latin1', 0, Math.min(2048, fullBuffer.length));
-                  if (rawString.includes('name="purpose"') && rawString.includes('deposit_slip')) {
-                    uploadPurpose = 'deposit_slip';
-                  } else if (rawString.includes('name="purpose"') && rawString.includes('order')) {
-                    uploadPurpose = 'order';
+                } catch {}
+
+                if (!parsedMultipart) {
+                  const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+                  const boundary = boundaryMatch ? (boundaryMatch[1] || boundaryMatch[2]) : null;
+                  if (boundary) {
+                    const boundaryBuf = Buffer.from(`--${boundary}`);
+                    const headerEndBuf = Buffer.from('\r\n\r\n');
+                    const headerIdx = fullBuffer.indexOf(headerEndBuf);
+                    if (headerIdx !== -1) {
+                      const endIdx = fullBuffer.lastIndexOf(boundaryBuf);
+                      if (endIdx > headerIdx + 4) {
+                        fileBuffer = fullBuffer.subarray(headerIdx + 4, endIdx - 2);
+                      } else {
+                        fileBuffer = fullBuffer.subarray(headerIdx + 4);
+                      }
+                    }
+                    const rawString = fullBuffer.toString('latin1', 0, Math.min(2048, fullBuffer.length));
+                    if (rawString.includes('name="purpose"') && rawString.includes('deposit_slip')) {
+                      uploadPurpose = 'deposit_slip';
+                    } else if (rawString.includes('name="purpose"') && rawString.includes('order')) {
+                      uploadPurpose = 'order';
+                    }
                   }
                 }
               }
@@ -5939,15 +5965,27 @@ function localApiDevPlugin(): Plugin {
               const verifiedMime = validation.mime;
               const key = generateSafeMediaKey(validation.extension);
               devMedia.set(key, { buffer: fileBuffer, contentType: verifiedMime });
+              const baseKeyWithoutExt = key.replace(/\.[^.]+$/, '');
+              const savedVariantWidths = new Set<number>();
+
+              if (!isOrderUpload && clientVariants.length > 0) {
+                for (const { width, buffer } of clientVariants) {
+                  const varVal = validateImageBuffer(buffer);
+                  if (varVal.valid && varVal.mime === 'image/webp') {
+                    devMedia.set(`${baseKeyWithoutExt}_w${width}.webp`, { buffer, contentType: 'image/webp' });
+                    savedVariantWidths.add(width);
+                  }
+                }
+              }
 
               // Pre-generate standard responsive variants (240, 360, 480, 720, 1080)
               // Isolate variant generation: WebP variants are non-blocking/optional
               try {
                 const sharpModule = await import('sharp');
                 const sharp = (sharpModule as any).default || sharpModule;
-                const baseKeyWithoutExt = key.replace(/\.[^.]+$/, '');
                 const standardWidths = [240, 360, 480, 720, 1080];
                 for (const w of standardWidths) {
+                  if (savedVariantWidths.has(w)) continue;
                   try {
                     const webpBuf = await sharp(fileBuffer).resize(w, null, { withoutEnlargement: true, fit: 'inside' }).webp({ quality: 82 }).toBuffer();
                     devMedia.set(`${baseKeyWithoutExt}_w${w}.webp`, { buffer: webpBuf, contentType: 'image/webp' });
